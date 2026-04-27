@@ -1,5 +1,6 @@
-import { Client, Collection, GatewayIntentBits, REST, Routes } from 'discord.js';
+import { Client, Collection, GatewayIntentBits } from 'discord.js';
 import { config, lavalinkConfig } from './config/index.js';
+import { syncGlobalSlashCommands } from './handlers/commandRegistrar.js';
 import { loadCommands } from './handlers/commandLoader.js';
 import { loadEvents, registerEvents } from './handlers/eventLoader.js';
 import { MusicManager } from './music/MusicManager.js';
@@ -13,32 +14,12 @@ function validateToken() {
 }
 
 async function registerSlashCommands(client) {
-  const rest = new REST({ version: '10' }).setToken(token);
-  const body = [...client.commands.values()].map((c) => c.data.toJSON());
-  if (body.length === 0) return;
-
-  const names = body.map((c) => c.name).sort().join(', ');
-  if (config.guildIds?.length) {
-    console.log(`[Commands] Registering to ${config.guildIds.length} guild(s): ${config.guildIds.join(', ')}`);
-    for (const guildId of config.guildIds) {
-      try {
-        await rest.put(Routes.applicationGuildCommands(client.user.id, guildId), { body });
-        console.log(`[Commands] Registered ${body.length} slash command(s) in guild ${guildId}: ${names}`);
-      } catch (err) {
-        console.error(`[Commands] Guild ${guildId}: ${err.message}`);
-        if (err.code === 50001) console.error('[Commands] Re-invite the bot with scope applications.commands, or remove this guild from GUILD_ID.');
-      }
-    }
-  } else {
-    try {
-      await rest.put(Routes.applicationCommands(client.user.id), { body });
-      console.log(`[Commands] Registered ${body.length} global slash command(s): ${names}`);
-    } catch (err) {
-      console.error('[Commands] Slash command registration failed:', err.message);
-      if (err.code === 50001) console.error('[Commands] Ensure the bot has the applications.commands scope and is invited with it.');
-      throw err;
-    }
-  }
+  await syncGlobalSlashCommands({
+    token,
+    applicationId: client.user.id,
+    commands: client.commands,
+    logger: console,
+  });
 }
 
 function setupProcessHandlers() {

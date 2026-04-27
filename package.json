@@ -6,9 +6,15 @@
   "type": "module",
   "scripts": {
     "start": "node src/index.js",
-    "dev": "node --watch src/index.js"
+    "dev": "node --watch src/index.js",
+    "register:commands": "node scripts/register-commands.js"
   },
-  "keywords": ["discord", "music", "bot", "lavalink"],
+  "keywords": [
+    "discord",
+    "music",
+    "bot",
+    "lavalink"
+  ],
   "author": "",
   "license": "MIT",
   "dependencies": {

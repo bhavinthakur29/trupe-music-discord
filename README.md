@@ -43,7 +43,15 @@ export default {
 };
 ```
 
-Restart the bot to register new slash commands (use `GUILD_ID` in `.env` for instant guild-only updates).
+Restart the bot to register new slash commands.
+
+To force a global refresh without starting the bot, run:
+
+```bash
+npm run register:commands
+```
+
+This registers the full slash command set globally, which can take up to an hour to appear everywhere in Discord.
 
 ## Lavalink
 
