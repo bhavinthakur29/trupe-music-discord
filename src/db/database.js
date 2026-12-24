@@ -18,6 +18,10 @@ const MIGRATIONS = [
      data       TEXT NOT NULL,
      updated_at INTEGER NOT NULL
    );`,
+  `CREATE TABLE spotify_auth (
+     id            INTEGER PRIMARY KEY CHECK (id = 1),
+     refresh_token TEXT NOT NULL
+   );`,
 ];
 
 export function openDatabase(path) {

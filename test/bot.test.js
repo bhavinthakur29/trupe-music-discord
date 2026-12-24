@@ -4,6 +4,8 @@ import { EventEmitter } from 'node:events';
 import { ChannelType, Collection, CommandInteractionOptionResolver } from 'discord.js';
 import { createApp } from '../src/app.js';
 import { commands } from '../src/commands/index.js';
+import { createSpotifyRepository } from '../src/repositories/spotifyRepository.js';
+import { createSpotifyService } from '../src/services/spotifyService.js';
 import { openDatabase } from '../src/db/database.js';
 import { handleCommand } from '../src/interactions/commandRouter.js';
 import { handleButton } from '../src/interactions/buttons.js';
@@ -292,4 +294,67 @@ test('titles are tidied', () => {
   assert.equal(titleOf(track('TU (Official Music Video): TALWIINDER | JACKIE SHROFF | NEELAM | SANJOY')), 'TU: TALWIINDER | JACKIE SHROFF');
   assert.equal(titleOf(track('BOYFRIEND(MUSIC VIDEO) KARAN AUJLA| SUNANDA | IKKY')), 'BOYFRIEND KARAN AUJLA | SUNANDA');
   assert.equal(titleOf(track('Song (Remix)')), 'Song (Remix)');
+});
+
+const json = (body, status = 200) => ({ ok: status < 400, status, json: async () => body });
+const song = (name) => ({ item: { type: 'track', name, artists: [{ name: 'a' }], duration_ms: 200_000 } });
+
+async function withSpotify(run) {
+  const real = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    if (url.includes('/api/token')) return json({ access_token: 't', expires_in: 3600 });
+    if (url.includes('/playlists/other')) return json({}, 403);
+    if (url.includes('fields=name')) return json({ name: 'Mine' });
+    if (url.includes('offset=50')) return json({ items: [song('S3')], next: null });
+    return json({ items: [song('S1'), song('S2')], next: 'https://api.spotify.com/v1/playlists/p/items?offset=50' });
+  };
+  const db = openDatabase(':memory:');
+  db.prepare('INSERT INTO spotify_auth (id, refresh_token) VALUES (1, ?)').run('r');
+  const bot = setup({ db });
+  const spotify = createSpotifyService({ config: { spotify: { clientId: 'i', clientSecret: 's' } }, auth: createSpotifyRepository(db) });
+  const app = createApp({ client: bot.app.client, config: { ...bot.app.config, spotify: { clientId: 'i', clientSecret: 's' } }, db });
+  for (const node of app.manager.nodeManager.nodes.values()) {
+    Object.assign(node, { sessionId: 's', info: { filters: [], sourceManagers: ['youtube'] }, updatePlayer: async () => {}, destroyPlayer: async () => {} });
+    Object.defineProperty(node, 'connected', { get: () => true });
+    node.search = async (q) => ({ loadType: 'search', tracks: [track(q.query)] });
+  }
+  try {
+    await run({ app, db, bot, spotify });
+  } finally {
+    globalThis.fetch = real;
+  }
+}
+
+const playlist = 'https://open.spotify.com/playlist/p?si=1';
+
+test('spotify playlists queue every song and advance', () =>
+  withSpotify(async ({ app, bot, db }) => {
+    const channel = bot.channel('v1');
+    const result = await app.players.play({ guildId: 'g', channel, textChannelId: 't', query: playlist, requester: { id: 'owner', username: 'o' } });
+    assert.equal(result.added, 3);
+    assert.equal(result.playlist, 'Mine');
+    const player = app.players.get('g');
+    assert.ok(player.queue.current.encoded);
+    assert.deepEqual(player.queue.tracks.map((t) => t.info.title), ['S2', 'S3']);
+    await player.node.trackEnd(player, player.queue.current, { type: 'TrackEndEvent', reason: 'finished' });
+    assert.ok(player.queue.current.encoded);
+    assert.equal(player.queue.current.info.title, 'S2 by a'); // the found video's title
+
+    app.sessions.saveAll();
+    const again = setup({ db });
+    await again.app.sessions.restore();
+    assert.deepEqual(again.names(), ['S2 by a', 'S3']);
+    assert.equal(typeof again.app.players.get('g').queue.tracks[0].resolve, 'function');
+  }));
+
+test('other people’s spotify playlists are explained', () =>
+  withSpotify(async ({ spotify }) => {
+    await assert.rejects(spotify.load({ type: 'playlist', id: 'other' }, 500), /you created or collaborate/);
+  }));
+
+test('spotify links are for the owner only', async () => {
+  const { app, guild, channel } = setup();
+  const fake = interaction({ guild, channel, options: [{ name: 'query', type: 3, value: playlist }] });
+  await handleCommand(app, commands.get('play'), fake);
+  assert.match(fake.log[0][1].embeds[0].data.description, /only available to the bot owner/);
 });

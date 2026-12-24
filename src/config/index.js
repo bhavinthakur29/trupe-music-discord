@@ -35,6 +35,11 @@ export const config = {
   idleMs: int('LAVALINK_IDLE_DESTROY_MS', 60_000),
   dbPath: env('DB_PATH', join(ROOT, 'data', 'trupe.db')),
   legacySettingsPath: join(ROOT, 'data', 'guildSettings.json'),
+  spotify: {
+    clientId: env('SPOTIFY_CLIENT_ID'),
+    clientSecret: env('SPOTIFY_CLIENT_SECRET'),
+    redirectUri: env('SPOTIFY_REDIRECT_URI', 'http://127.0.0.1:8888/callback'),
+  },
   nodes: [primary, node('fallback', 'LAVALINK_FALLBACK')].filter(Boolean),
 };
 

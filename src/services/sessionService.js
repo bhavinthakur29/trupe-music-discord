@@ -45,6 +45,10 @@ export function createSessionService({ client, manager, settings, sessions, play
     await new Promise((resolve) => setTimeout(resolve, 1000));
   }
 
+  /** Songs not looked up yet lose their lookup function when saved as JSON. */
+  const revive = (track) =>
+    track.encoded ? track : manager.utils.buildUnresolvedTrack(track.info, track.requester);
+
   async function restoreOne(session) {
     const channel = channelFor(session.guildId, session.voiceChannelId);
     const listening = channel?.members.some((member) => !member.user.bot);
@@ -59,8 +63,8 @@ export function createSessionService({ client, manager, settings, sessions, play
       // Someone may have started playing while we were reconnecting.
       if (player.queue.current || player.queue.tracks.length) return;
       players.clearIdle(session.guildId);
-      player.queue.previous.push(...(session.previous ?? []));
-      if (session.tracks?.length) await player.queue.add(session.tracks);
+      player.queue.previous.push(...(session.previous ?? []).map(revive));
+      if (session.tracks?.length) await player.queue.add(session.tracks.map(revive));
       const current = session.current;
       if (!current) return player.play({ paused: false });
       const { isSeekable, isStream, duration } = current.info;

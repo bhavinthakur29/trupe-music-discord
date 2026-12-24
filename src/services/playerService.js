@@ -3,12 +3,13 @@ import { EQList } from 'lavalink-client';
 import { UserError } from '../core/errors.js';
 import { createLock } from '../core/lock.js';
 import { log } from '../core/logger.js';
+import { parseSpotify } from './spotifyService.js';
 
 export const MAX_QUEUE = 500;
 export const LOOP_MODES = ['off', 'track', 'queue'];
 
 /** Every change to playback goes through here, so commands and buttons behave the same. */
-export function createPlayerService({ client, manager, settings, config }) {
+export function createPlayerService({ client, manager, settings, config, spotify }) {
   const lock = createLock();
   const idleTimers = new Map();
 
@@ -79,7 +80,32 @@ export function createPlayerService({ client, manager, settings, config }) {
     return player;
   }
 
+  /** Spotify albums and playlists: queue the names now, find each song when its turn comes. */
+  async function fromSpotify(link, requester) {
+    const { name, songs } = await spotify.load(link, MAX_QUEUE);
+    if (!songs.length) throw new UserError('That Spotify list has no playable songs.');
+    const tracks = songs.map((song) => manager.utils.buildUnresolvedTrack(song, requester));
+    return { loadType: 'playlist', playlist: { name }, tracks };
+  }
+
+  /** The first song is looked up straight away, so a bad match can't stall the start. */
+  async function findFirst(player, tracks) {
+    for (let i = 0; i < Math.min(tracks.length, 5); i++) {
+      if (!manager.utils.isUnresolvedTrack(tracks[i])) return tracks.slice(i);
+      try {
+        await tracks[i].resolve(player);
+        return tracks.slice(i);
+      } catch (err) {
+        log.warn('Spotify', `No match for a song: ${err.message}`);
+      }
+    }
+    throw new UserError("I couldn't find those songs to play.");
+  }
+
   async function search(player, query, requester) {
+    const link = parseSpotify(query);
+    if (link?.type === 'short') throw new UserError('Use the full `open.spotify.com` link.');
+    if (link && link.type !== 'track') return fromSpotify(link, requester);
     const isUrl = /^https?:\/\//i.test(query);
     let response = await player.search({ query, source: 'ytsearch' }, requester);
     if (!response?.tracks?.length && !isUrl) {
@@ -131,8 +157,9 @@ export function createPlayerService({ client, manager, settings, config }) {
         if (get(guildId) !== player) throw new UserError('I was disconnected while searching. Try again.');
         const room = MAX_QUEUE - player.queue.tracks.length;
         if (room <= 0) throw new UserError(`The queue is full (${MAX_QUEUE} tracks).`);
-        const tracks = select(response).slice(0, room);
         const startedNow = !player.queue.current;
+        let tracks = select(response).slice(0, room);
+        if (startedNow) tracks = await findFirst(player, tracks);
         const index = player.queue.tracks.length;
         const waitMs = startedNow ? 0 : waitBefore(player, index);
         clearIdle(guildId);

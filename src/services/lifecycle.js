@@ -46,7 +46,7 @@ export function bindLifecycle({ client, manager, settings, players, sessions, pa
     log.warn('Track', `Gave up on "${track?.info?.title}": ${reason}`);
     // Drop it, so loop mode can't keep replaying a broken track.
     if (early) player.queue.current = null;
-    notify(player, `Couldn't play **${titleOf(track)}**, skipping it.`);
+    notify(player, track ? `Couldn't play **${titleOf(track)}**, skipping it.` : "Couldn't find a song, skipping it.");
   });
 
   manager.on('trackEnd', (player, track, payload) => {

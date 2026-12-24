@@ -1,6 +1,7 @@
 import { SlashCommandBuilder } from 'discord.js';
 import { requireFree, requireJoinable, requireSameChannel, requireVoice } from '../services/permissions.js';
 import { UserError } from '../core/errors.js';
+import { parseSpotify } from '../services/spotifyService.js';
 import { addedCard, card, titleOf } from '../ui/embeds.js';
 import { formatTime, parseTime } from '../ui/format.js';
 
@@ -14,7 +15,10 @@ const play = {
     o.setName('query').setDescription('Link or search words').setRequired(true).setMaxLength(500)
   ),
   defer: true,
-  check({ app, member, guildId }) {
+  check({ app, interaction, member, user, guildId }) {
+    if (parseSpotify(interaction.options.getString('query', true).trim()) && user.id !== app.config.ownerId) {
+      throw new UserError('Spotify links are only available to the bot owner.');
+    }
     const channel = requireVoice(member);
     requireJoinable(channel);
     const player = app.players.get(guildId);

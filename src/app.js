@@ -1,4 +1,6 @@
 import { createSettingsRepository } from './repositories/settingsRepository.js';
+import { createSpotifyRepository } from './repositories/spotifyRepository.js';
+import { createSpotifyService } from './services/spotifyService.js';
 import { createSessionRepository } from './repositories/sessionRepository.js';
 import { createManager } from './lavalink/createManager.js';
 import { createPlayerService } from './services/playerService.js';
@@ -10,7 +12,8 @@ import { bindLifecycle } from './services/lifecycle.js';
 export function createApp({ client, config, db }) {
   const settings = createSettingsRepository(db);
   const manager = createManager(client, config);
-  const players = createPlayerService({ client, manager, settings, config });
+  const spotify = createSpotifyService({ config, auth: createSpotifyRepository(db), fetch: (...args) => globalThis.fetch(...args) });
+  const players = createPlayerService({ client, manager, settings, config, spotify });
   const sessions = createSessionService({ client, manager, settings, sessions: createSessionRepository(db), players });
   const panel = createPanelService({ client, settings, players });
   const app = { client, config, settings, manager, players, sessions, panel };
