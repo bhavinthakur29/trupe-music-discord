@@ -1,0 +1,98 @@
+import { SlashCommandBuilder } from 'discord.js';
+import { requireFree, requireJoinable, requireSameChannel, requireVoice } from '../services/permissions.js';
+import { UserError } from '../core/errors.js';
+import { addedCard, card, titleOf } from '../ui/embeds.js';
+import { formatTime, parseTime } from '../ui/format.js';
+
+const command = (name, description) => new SlashCommandBuilder().setName(name).setDescription(description);
+
+/** Playback controls all require being in the bot's channel. */
+const inChannel = ({ app, member, guildId }) => requireSameChannel(member, app.players.get(guildId));
+
+const play = {
+  data: command('play', 'Play a track by URL or search').addStringOption((o) =>
+    o.setName('query').setDescription('Link or search words').setRequired(true).setMaxLength(500)
+  ),
+  defer: true,
+  check({ app, member, guildId }) {
+    const channel = requireVoice(member);
+    requireJoinable(channel);
+    const player = app.players.get(guildId);
+    if (player) requireSameChannel(member, player);
+  },
+  async run({ app, interaction, member, guildId }) {
+    const query = interaction.options.getString('query', true).trim();
+    if (!query) throw new UserError('Give me a link or something to search for.');
+    const result = await app.players.play({
+      guildId,
+      channel: requireVoice(member),
+      textChannelId: interaction.channelId,
+      query,
+      requester: interaction.user,
+    });
+    app.panel.refresh(guildId);
+    if (!result.startedNow) return addedCard(result);
+    return { ...app.panel.view(guildId), onSent: (message) => app.panel.adopt(guildId, message) };
+  },
+};
+
+const pause = {
+  data: command('pause', 'Pause playback'),
+  defer: true,
+  check: inChannel,
+  async run({ app, guildId }) {
+    await app.players.pause(guildId);
+    app.panel.refresh(guildId);
+    return card('Paused', 'Use `/resume` to continue.');
+  },
+};
+
+const resume = {
+  data: command('resume', 'Resume playback'),
+  defer: true,
+  check: inChannel,
+  async run({ app, guildId }) {
+    await app.players.resume(guildId);
+    app.panel.refresh(guildId);
+    return card('Resumed');
+  },
+};
+
+const skip = {
+  data: command('skip', 'Skip the current track'),
+  defer: true,
+  check: inChannel,
+  async run({ app, guildId, user }) {
+    const { skipped, next } = await app.players.skip(guildId);
+    const after = next ? `Up next: **${titleOf(next)}**` : 'The queue is now empty.';
+    return card('Skipped', `<@${user.id}> skipped **${titleOf(skipped)}**.\n${after}`);
+  },
+};
+
+const stop = {
+  data: command('stop', 'Stop playback and clear the queue'),
+  defer: true,
+  check: inChannel,
+  async run({ app, guildId }) {
+    const { left } = await app.players.stop(guildId);
+    return card('Stopped', left ? 'Queue cleared and I left the channel.' : 'Queue cleared. Staying here (24/7 is on).');
+  },
+};
+
+const seek = {
+  data: command('seek', 'Jump to a position in the current track').addStringOption((o) =>
+    o.setName('time').setDescription('e.g. 90, 1:30 or 1:02:00').setRequired(true)
+  ),
+  defer: true,
+  check(ctx) {
+    inChannel(ctx);
+    parseTime(ctx.interaction.options.getString('time', true));
+  },
+  async run({ app, interaction, guildId }) {
+    const position = await app.players.seek(guildId, parseTime(interaction.options.getString('time', true)));
+    app.panel.refresh(guildId);
+    return card('Seek', `Jumped to **${formatTime(position)}**.`);
+  },
+};
+
+export default [play, pause, resume, skip, stop, seek];

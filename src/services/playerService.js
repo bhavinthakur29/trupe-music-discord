@@ -1,0 +1,291 @@
+import { ChannelType } from 'discord.js';
+import { EQList } from 'lavalink-client';
+import { UserError } from '../core/errors.js';
+import { createLock } from '../core/lock.js';
+import { log } from '../core/logger.js';
+
+export const MAX_QUEUE = 500;
+export const LOOP_MODES = ['off', 'track', 'queue'];
+
+/** Every change to playback goes through here, so commands and buttons behave the same. */
+export function createPlayerService({ client, manager, settings, config }) {
+  const lock = createLock();
+  const idleTimers = new Map();
+
+  const get = (guildId) => manager.getPlayer(guildId);
+
+  function need(guildId) {
+    const player = get(guildId);
+    if (!player) throw new UserError("I'm not playing anything here.");
+    return player;
+  }
+
+  function needTrack(guildId) {
+    const player = need(guildId);
+    if (!player.queue.current) throw new UserError('Nothing is playing right now.');
+    return player;
+  }
+
+  function clearIdle(guildId) {
+    clearTimeout(idleTimers.get(guildId));
+    idleTimers.delete(guildId);
+  }
+
+  function armIdle(guildId) {
+    clearIdle(guildId);
+    if (settings.get(guildId).stayConnected) return;
+    const timer = setTimeout(() => {
+      lock(guildId, async () => {
+        const player = get(guildId);
+        if (player && !player.queue.current && !player.queue.tracks.length) await player.destroy('QueueEmpty');
+      }).catch((err) => log.warn('Player', `Idle disconnect failed: ${err.message}`));
+    }, config.idleMs);
+    timer.unref?.();
+    idleTimers.set(guildId, timer);
+  }
+
+  /** Stage channels join as audience, so ask to speak once Discord has registered the join. */
+  function unsuppress(guildId) {
+    setTimeout(() => {
+      const voice = client.guilds.cache.get(guildId)?.members.me?.voice;
+      voice?.setSuppressed(false).catch(() => voice.setRequestToSpeak(true).catch(() => {}));
+    }, 1500).unref?.();
+  }
+
+  async function connect(guildId, channel, textChannelId) {
+    if (!manager.useable) throw new UserError('The music server is still connecting. Try again in a moment.');
+    let player = get(guildId);
+    if (player) {
+      if (player.voiceChannelId !== channel.id) {
+        player.options.voiceChannelId = player.voiceChannelId;
+        await player.changeVoiceState({ voiceChannelId: channel.id });
+      }
+      if (textChannelId) player.textChannelId = textChannelId;
+    } else {
+      const saved = settings.get(guildId);
+      player = manager.createPlayer({
+        guildId,
+        voiceChannelId: channel.id,
+        textChannelId,
+        selfDeaf: true,
+        volume: saved.volume,
+      });
+      await player.setRepeatMode(saved.loop);
+      await player.connect();
+      if (!player.queue.current) armIdle(guildId);
+    }
+    if (channel.type === ChannelType.GuildStageVoice) unsuppress(guildId);
+    settings.set(guildId, { voiceChannelId: channel.id });
+    return player;
+  }
+
+  async function search(player, query, requester) {
+    const isUrl = /^https?:\/\//i.test(query);
+    let response = await player.search({ query, source: 'ytsearch' }, requester);
+    if (!response?.tracks?.length && !isUrl) {
+      response = await player.search({ query, source: 'ytmsearch' }, requester);
+    }
+    if (response?.loadType === 'error') {
+      log.warn('Search', response.exception?.message ?? 'Unknown load error');
+      throw new UserError('That source refused the request. Try another link or a search.');
+    }
+    if (!response?.tracks?.length) throw new UserError('No results. Try a different link or search.');
+    return response;
+  }
+
+  function select(response) {
+    if (response.loadType !== 'playlist') return [response.tracks[0]];
+    const chosen = response.playlist?.selectedTrack?.info?.identifier;
+    const start = chosen ? response.tracks.findIndex((t) => t.info.identifier === chosen) : -1;
+    return response.tracks.slice(Math.max(0, start));
+  }
+
+  /** Time until a track at `index` in the queue starts, or null if it can't be known. */
+  function waitBefore(player, index) {
+    const current = player.queue.current;
+    const ahead = [current, ...player.queue.tracks.slice(0, index)];
+    if (ahead.some((t) => !t || t.info.isStream)) return null;
+    return ahead.reduce((sum, t) => sum + (t.info.duration ?? 0), 0) - player.position;
+  }
+
+  return {
+    get,
+    need,
+    needTrack,
+    lock,
+    armIdle,
+    clearIdle,
+    waitBefore,
+
+    join: (guildId, channel, textChannelId) => lock(guildId, () => connect(guildId, channel, textChannelId)),
+
+    async play({ guildId, channel, textChannelId, query, requester }) {
+      const player = await lock(guildId, () => connect(guildId, channel, textChannelId));
+      // Search outside the lock so a slow lookup never delays skip or pause.
+      clearIdle(guildId); // don't time out in the middle of a slow search
+      const response = await search(player, query, requester).catch((err) => {
+        if (!player.queue.current) armIdle(guildId);
+        throw err;
+      });
+      return lock(guildId, async () => {
+        if (get(guildId) !== player) throw new UserError('I was disconnected while searching. Try again.');
+        const room = MAX_QUEUE - player.queue.tracks.length;
+        if (room <= 0) throw new UserError(`The queue is full (${MAX_QUEUE} tracks).`);
+        const tracks = select(response).slice(0, room);
+        const startedNow = !player.queue.current;
+        const index = player.queue.tracks.length;
+        const waitMs = startedNow ? 0 : waitBefore(player, index);
+        clearIdle(guildId);
+        await player.queue.add(tracks);
+        if (startedNow) {
+          await player.play({ paused: false });
+          player.paused = false;
+        }
+        return {
+          startedNow,
+          waitMs,
+          position: index + 1,
+          added: tracks.length,
+          track: tracks[0],
+          playlist: response.loadType === 'playlist' ? response.playlist?.name ?? 'playlist' : null,
+        };
+      });
+    },
+
+    pause: (guildId) =>
+      lock(guildId, async () => {
+        const player = needTrack(guildId);
+        if (!player.paused) await player.pause();
+      }),
+
+    resume: (guildId) =>
+      lock(guildId, async () => {
+        const player = needTrack(guildId);
+        if (player.paused) await player.resume();
+      }),
+
+    togglePause: (guildId) =>
+      lock(guildId, async () => {
+        const player = needTrack(guildId);
+        await (player.paused ? player.resume() : player.pause());
+      }),
+
+    skip: (guildId) =>
+      lock(guildId, async () => {
+        const player = needTrack(guildId);
+        const skipped = player.queue.current;
+        const next = player.queue.tracks[0] ?? null;
+        await player.skip(0, false);
+        player.paused = false;
+        return { skipped, next };
+      }),
+
+    previous: (guildId) =>
+      lock(guildId, async () => {
+        const player = need(guildId);
+        const previous = await player.queue.shiftPrevious();
+        if (!previous) throw new UserError('There is no previous track.');
+        if (player.queue.current) await player.queue.add(player.queue.current, 0);
+        clearIdle(guildId);
+        await player.play({ clientTrack: previous, paused: false });
+        player.paused = false;
+      }),
+
+    /** In 24/7 mode the bot stays in the channel; otherwise it leaves. */
+    stop: (guildId) =>
+      lock(guildId, async () => {
+        const player = need(guildId);
+        if (!settings.get(guildId).stayConnected) {
+          await player.destroy('Stopped');
+          return { left: true };
+        }
+        await player.setRepeatMode('off');
+        await player.stopPlaying(true, false);
+        return { left: false };
+      }),
+
+    leave: (guildId) =>
+      lock(guildId, async () => {
+        const player = need(guildId);
+        settings.set(guildId, { voiceChannelId: null });
+        await player.destroy('Left');
+      }),
+
+    seek: (guildId, position) =>
+      lock(guildId, async () => {
+        const player = needTrack(guildId);
+        const { info } = player.queue.current;
+        if (!info.isSeekable || info.isStream) throw new UserError("This track can't be seeked.");
+        const target = Math.max(0, Math.min(position, info.duration - 1000));
+        await player.seek(target);
+        return target;
+      }),
+
+    setVolume: (guildId, level) =>
+      lock(guildId, async () => {
+        const player = need(guildId);
+        const volume = Math.max(0, Math.min(100, Math.round(level)));
+        await player.setVolume(volume);
+        settings.set(guildId, { volume });
+        return volume;
+      }),
+
+    changeVolume(guildId, delta) {
+      return this.setVolume(guildId, need(guildId).volume + delta);
+    },
+
+    setLoop: (guildId, mode) =>
+      lock(guildId, async () => {
+        const player = need(guildId);
+        await player.setRepeatMode(mode);
+        settings.set(guildId, { loop: mode });
+        return mode;
+      }),
+
+    cycleLoop(guildId) {
+      const current = need(guildId).repeatMode;
+      return this.setLoop(guildId, LOOP_MODES[(LOOP_MODES.indexOf(current) + 1) % LOOP_MODES.length]);
+    },
+
+    filter: (guildId, preset) =>
+      lock(guildId, async () => {
+        const filters = need(guildId).filterManager;
+        try {
+          if (preset === 'off') {
+            filters.equalizerBands = [];
+            await filters.resetFilters();
+          } else if (preset === 'Nightcore') {
+            await filters.toggleNightcore();
+          } else if (preset === 'Vaporwave') {
+            await filters.toggleVaporwave();
+          } else if (EQList[preset]) {
+            await filters.clearEQ();
+            await filters.setEQPreset(preset);
+          } else {
+            throw new UserError('Unknown filter.');
+          }
+        } catch (err) {
+          if (err instanceof UserError) throw err;
+          log.warn('Filter', err.message);
+          throw new UserError("The music server couldn't apply that filter.");
+        }
+        return describeFilters(filters);
+      }),
+
+    activeFilters: (guildId) => describeFilters(need(guildId).filterManager),
+  };
+}
+
+function describeFilters(filters) {
+  const active = [];
+  if (filters.filters.nightcore) active.push('Nightcore');
+  if (filters.filters.vaporwave) active.push('Vaporwave');
+  const bands = filters.equalizerBands.filter(Boolean);
+  if (bands.some((band) => band.gain !== 0)) {
+    const match = Object.entries(EQList).find(([, preset]) =>
+      preset.every((p) => bands.some((b) => b.band === p.band && b.gain === p.gain))
+    );
+    active.push(match ? `Equalizer: ${match[0]}` : 'Equalizer');
+  }
+  return active;
+}

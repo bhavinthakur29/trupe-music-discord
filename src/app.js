@@ -1,0 +1,19 @@
+import { createSettingsRepository } from './repositories/settingsRepository.js';
+import { createSessionRepository } from './repositories/sessionRepository.js';
+import { createManager } from './lavalink/createManager.js';
+import { createPlayerService } from './services/playerService.js';
+import { createSessionService } from './services/sessionService.js';
+import { createPanelService } from './services/panelService.js';
+import { bindLifecycle } from './services/lifecycle.js';
+
+/** Wires the layers together. Tests build the same app with a fake client. */
+export function createApp({ client, config, db }) {
+  const settings = createSettingsRepository(db);
+  const manager = createManager(client, config);
+  const players = createPlayerService({ client, manager, settings, config });
+  const sessions = createSessionService({ client, manager, settings, sessions: createSessionRepository(db), players });
+  const panel = createPanelService({ client, settings, players });
+  const app = { client, config, settings, manager, players, sessions, panel };
+  bindLifecycle(app);
+  return app;
+}

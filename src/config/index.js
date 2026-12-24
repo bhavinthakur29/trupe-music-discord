@@ -1,59 +1,47 @@
 import 'dotenv/config';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+export const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+
+const env = (name, fallback = '') => process.env[name]?.trim() || fallback;
+const int = (name, fallback) => Number.parseInt(env(name), 10) || fallback;
+
+function node(id, prefix, defaults = {}) {
+  const host = env(`${prefix}_HOST`, defaults.host);
+  if (!host) return null;
+  return {
+    id,
+    host,
+    port: int(`${prefix}_PORT`, defaults.port ?? 2333),
+    authorization: env(`${prefix}_PASSWORD`, defaults.password),
+    secure: env(`${prefix}_SECURE`) ? env(`${prefix}_SECURE`) === 'true' : Boolean(defaults.secure),
+    retryDelay: int('LAVALINK_RETRY_DELAY_MS', 5000),
+    retryAmount: int('LAVALINK_RETRY_AMOUNT', 1000),
+  };
+}
+
+const local = env('LAVALINK_MODE', env('NODE_ENV') === 'development' ? 'local' : 'server').toLowerCase() === 'local';
+const primary = local
+  ? node('main', 'LAVALINK_LOCAL', { host: 'localhost', password: env('LAVALINK_LOCAL_AUTHORIZATION', 'youshallnotpass') })
+  : node('main', 'LAVALINK', { port: 443, secure: true });
 
 export const config = {
-  token: process.env.DISCORD_TOKEN,
-  clientId: process.env.CLIENT_ID,
+  token: env('DISCORD_TOKEN'),
+  clientId: env('CLIENT_ID'),
+  ownerId: env('BOT_OWNER_ID', '527489750815342625'),
+  ownerGuildId: env('OWNER_GUILD_ID'),
+  registerOnStart: env('REGISTER_ON_START', 'true') !== 'false',
+  idleMs: int('LAVALINK_IDLE_DESTROY_MS', 60_000),
+  dbPath: env('DB_PATH', join(ROOT, 'data', 'trupe.db')),
+  legacySettingsPath: join(ROOT, 'data', 'guildSettings.json'),
+  nodes: [primary, node('fallback', 'LAVALINK_FALLBACK')].filter(Boolean),
 };
 
-/** Lavalink: use LAVALINK_MODE=local for localhost, otherwise server/public node (LAVALINK_HOST etc.) */
-const lavalinkMode = (process.env.LAVALINK_MODE ?? (process.env.NODE_ENV === 'development' ? 'local' : 'server')).toLowerCase();
-const isLocalLavalink = lavalinkMode === 'local';
-
-/** Retry config for server mode: delay (ms) between attempts, max attempts (avoids rate limit, then retries) */
-const lavalinkRetryDelayMs = Math.max(5000, parseInt(process.env.LAVALINK_RETRY_DELAY_MS || '60000', 10) || 60000);
-const lavalinkRetryAmount = Math.max(10, Math.min(1000, parseInt(process.env.LAVALINK_RETRY_AMOUNT || '100', 10) || 100));
-
-const primaryNode = isLocalLavalink
-  ? {
-    id: 'main',
-    host: process.env.LAVALINK_LOCAL_HOST || 'localhost',
-    port: parseInt(process.env.LAVALINK_LOCAL_PORT || '2333', 10) || 2333,
-    authorization: process.env.LAVALINK_LOCAL_PASSWORD || process.env.LAVALINK_LOCAL_AUTHORIZATION || 'youshallnotpass',
-    secure: process.env.LAVALINK_LOCAL_SECURE === 'true',
-  }
-  : {
-    id: 'main',
-    host: process.env.LAVALINK_HOST || 'lavalink.rive.wtf',
-    port: parseInt(process.env.LAVALINK_PORT || '443', 10) || 443,
-    authorization: process.env.LAVALINK_PASSWORD || process.env.LAVALINK_AUTHORIZATION || 'youshallnotpass',
-    secure: process.env.LAVALINK_SECURE !== 'false',
-    retryDelay: lavalinkRetryDelayMs,
-    retryAmount: lavalinkRetryAmount,
-  };
-
-const useFallback = !isLocalLavalink && process.env.LAVALINK_USE_FALLBACK !== 'false';
-const lavalinkNodes = [
-  primaryNode,
-  ...(useFallback
-    ? [
-      {
-        id: 'fallback',
-        host: 'lavalink.jirayu.net',
-        port: 443,
-        authorization: 'youshallnotpass',
-        secure: true,
-        retryDelay: lavalinkRetryDelayMs,
-        retryAmount: lavalinkRetryAmount,
-      },
-    ]
-    : []),
-];
-
-export const lavalinkConfig = {
-  enabled: true,
-  nodes: lavalinkNodes,
-  idleDestroyMs: Math.max(1000, parseInt(process.env.LAVALINK_IDLE_DESTROY_MS || '60000', 10) || 60000),
-  /** 'local' | 'server' – which env set is used */
-  mode: isLocalLavalink ? 'local' : 'server',
-  primaryNode: `${primaryNode.host}:${primaryNode.port}`,
-};
+export function assertConfig() {
+  const missing = [];
+  if (config.token.length < 50) missing.push('DISCORD_TOKEN');
+  if (!config.clientId) missing.push('CLIENT_ID');
+  if (!primary) missing.push('LAVALINK_HOST');
+  if (missing.length) throw new Error(`Missing or invalid in .env: ${missing.join(', ')}`);
+}

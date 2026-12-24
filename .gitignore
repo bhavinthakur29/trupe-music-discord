@@ -2,7 +2,10 @@ node_modules/
 .env
 *.log
 .DS_Store
-*md
+
+# Private runtime data
+data/
+backups/
 
 # Lavalink
 lavalink/logs/

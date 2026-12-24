@@ -1,0 +1,96 @@
+import { SlashCommandBuilder } from 'discord.js';
+import { isManager, requireSameChannel } from '../services/permissions.js';
+import { UserError } from '../core/errors.js';
+import { card } from '../ui/embeds.js';
+
+const command = (name, description) => new SlashCommandBuilder().setName(name).setDescription(description);
+const inChannel = ({ app, member, guildId }) => requireSameChannel(member, app.players.get(guildId));
+
+const FILTERS = [
+  ['Show active filters', 'status'],
+  ['Off (reset all)', 'off'],
+  ['Bass: low', 'BassboostLow'],
+  ['Bass: medium', 'BassboostMedium'],
+  ['Bass: high', 'BassboostHigh'],
+  ['Bass: earrape', 'BassboostEarrape'],
+  ['Better music', 'BetterMusic'],
+  ['Rock', 'Rock'],
+  ['Classic', 'Classic'],
+  ['Pop', 'Pop'],
+  ['Electronic', 'Electronic'],
+  ['Full sound', 'FullSound'],
+  ['Gaming', 'Gaming'],
+  ['Nightcore (on/off)', 'Nightcore'],
+  ['Vaporwave (on/off)', 'Vaporwave'],
+];
+
+const volume = {
+  data: command('volume', 'Get or set the volume').addIntegerOption((o) =>
+    o.setName('level').setDescription('0 to 100').setMinValue(0).setMaxValue(100)
+  ),
+  private: (interaction) => interaction.options.getInteger('level') === null,
+  defer: true,
+  check: inChannel,
+  async run({ app, interaction, guildId }) {
+    const level = interaction.options.getInteger('level');
+    if (level === null) return card('Volume', `Current volume: **${app.players.need(guildId).volume}%**.`);
+    const result = await app.players.setVolume(guildId, level);
+    app.panel.refresh(guildId);
+    return card('Volume', `Volume set to **${result}%**.`);
+  },
+};
+
+const loop = {
+  data: command('loop', 'Set the loop mode').addStringOption((o) =>
+    o
+      .setName('mode')
+      .setDescription('Loop mode')
+      .setRequired(true)
+      .addChoices({ name: 'Off', value: 'off' }, { name: 'Current track', value: 'track' }, { name: 'Queue', value: 'queue' })
+  ),
+  defer: true,
+  check: inChannel,
+  async run({ app, interaction, guildId }) {
+    const mode = await app.players.setLoop(guildId, interaction.options.getString('mode', true));
+    app.panel.refresh(guildId);
+    return card('Loop', `Loop set to **${mode}**.`);
+  },
+};
+
+const filter = {
+  data: command('filter', 'Apply an audio filter or show active ones').addStringOption((o) =>
+    o
+      .setName('preset')
+      .setDescription('Filter')
+      .setRequired(true)
+      .addChoices(...FILTERS.map(([name, value]) => ({ name, value })))
+  ),
+  private: (interaction) => interaction.options.getString('preset') === 'status',
+  defer: true,
+  check: inChannel,
+  async run({ app, interaction, guildId }) {
+    const preset = interaction.options.getString('preset', true);
+    const active = preset === 'status' ? app.players.activeFilters(guildId) : await app.players.filter(guildId, preset);
+    return card('Filters', active.length ? `Active: **${active.join(', ')}**` : 'No filters are active.');
+  },
+};
+
+const stay = {
+  data: command('24x7', 'Keep the bot in voice when idle and after restarts').addBooleanOption((o) =>
+    o.setName('enable').setDescription('Leave empty to toggle')
+  ),
+  check({ app, member, guildId }) {
+    if (!isManager(member)) throw new UserError('You need the **Manage Server** permission to change 24/7 mode.');
+  },
+  async run({ app, interaction, guildId }) {
+    const next = interaction.options.getBoolean('enable') ?? !app.settings.get(guildId).stayConnected;
+    const player = app.players.get(guildId);
+    if (next && !player) throw new UserError('Use `/join` first, so I know which channel to stay in.');
+    app.settings.set(guildId, next ? { stayConnected: true, voiceChannelId: player.voiceChannelId } : { stayConnected: false });
+    if (next) app.players.clearIdle(guildId);
+    else if (player && !player.queue.current) app.players.armIdle(guildId);
+    return card('24/7 mode', next ? "**On.** I'll stay till I am called from the heavens :cloud:" : '**Off.**');
+  },
+};
+
+export default [volume, loop, filter, stay];

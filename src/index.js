@@ -1,92 +1,50 @@
-import { Client, Collection, GatewayIntentBits } from 'discord.js';
-import { config, lavalinkConfig } from './config/index.js';
-import { syncGlobalSlashCommands } from './handlers/commandRegistrar.js';
-import { loadCommands } from './handlers/commandLoader.js';
-import { loadEvents, registerEvents } from './handlers/eventLoader.js';
-import { MusicManager } from './music/MusicManager.js';
+import { Client, GatewayIntentBits, Options } from 'discord.js';
+import { createApp } from './app.js';
+import { assertConfig, config } from './config/index.js';
+import { log } from './core/logger.js';
+import { openDatabase } from './db/database.js';
+import { registerEvents } from './events/index.js';
 
-const token = config.token?.trim();
+assertConfig();
 
-function validateToken() {
-  if (!token || token.length < 50) {
-    throw new Error('Invalid or missing DISCORD_TOKEN in .env (expected a long token string).');
-  }
-}
+const db = openDatabase(config.dbPath);
+const client = new Client({
+  intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildVoiceStates, GatewayIntentBits.GuildMessages],
+  // The bot never needs old messages, so don't hold them in memory.
+  makeCache: Options.cacheWithLimits({ ...Options.DefaultMakeCacheSettings, MessageManager: 0, PresenceManager: 0 }),
+});
+const app = createApp({ client, config, db });
+registerEvents(app);
 
-async function registerSlashCommands(client) {
-  await syncGlobalSlashCommands({
-    token,
-    applicationId: client.user.id,
-    commands: client.commands,
-    logger: console,
-  });
-}
+const imported = app.settings.importLegacy(config.legacySettingsPath);
+if (imported) log.info('Database', `Imported settings for ${imported} server(s) from guildSettings.json`);
 
-function setupProcessHandlers() {
-  process.on('unhandledRejection', (reason, promise) => {
-    console.error('[Process] Unhandled rejection at:', promise, 'reason:', reason);
-  });
-  process.on('uncaughtException', (err) => {
-    console.error('[Process] Uncaught exception:', err);
-    process.exit(1);
-  });
-}
-
-async function main() {
-  validateToken();
-  setupProcessHandlers();
-
-  const client = new Client({
-    intents: [
-      GatewayIntentBits.Guilds,
-      GatewayIntentBits.GuildVoiceStates,
-      GatewayIntentBits.GuildMessages,
-      GatewayIntentBits.MessageContent,
-    ],
-  });
-
-  client.commands = new Collection();
-  const commandList = await loadCommands();
-  const loadedNames = [];
-  for (const [name, cmd] of commandList) {
-    client.commands.set(name, cmd);
-    loadedNames.push(name);
-  }
-  console.log('[Commands] Loaded:', loadedNames.sort().join(', '));
-
-  const events = await loadEvents();
-  registerEvents(client, events);
-
-  if (lavalinkConfig.enabled && lavalinkConfig.nodes?.length) {
-    client.music = new MusicManager(client, {
-      nodes: lavalinkConfig.nodes,
-      clientId: config.clientId,
-      idleDestroyMs: lavalinkConfig.idleDestroyMs,
-    });
-  }
-
-  client.once('clientReady', async (c) => {
-    try {
-      await registerSlashCommands(c);
-    } catch (err) {
-      console.error('[Ready] Command registration error (bot is online, commands may be stale):', err.message);
-    }
-    if (client.music) {
-      client.music.init(c.user);
-      console.log(`[Lavalink] Mode: ${lavalinkConfig.mode} · Node: ${lavalinkConfig.primaryNode}`);
-    }
-  });
-
+let closing = false;
+async function shutdown(code = 0) {
+  if (closing) return;
+  closing = true;
+  log.info('Process', 'Shutting down');
   try {
-    await client.login(token);
-  } catch (err) {
-    console.error('[Login] Failed to connect:', err.message);
-    if (err.code === 'TokenInvalid') console.error('[Login] Check that DISCORD_TOKEN in .env is correct.');
-    process.exit(1);
+    app.sessions.stop();
+    app.panel.stop();
+    app.sessions.saveAll();
+    await app.sessions.leaveAll();
+    await client.destroy();
+    db.close();
+  } finally {
+    process.exit(code);
   }
 }
 
-main().catch((err) => {
-  console.error('[Fatal]', err);
-  process.exit(1);
+process.on('SIGINT', () => shutdown(0));
+process.on('SIGTERM', () => shutdown(0));
+process.on('unhandledRejection', (reason) => log.error('Process', 'Unhandled rejection', reason));
+process.on('uncaughtException', (err) => {
+  log.error('Process', 'Uncaught exception', err);
+  shutdown(1);
+});
+
+client.login(config.token).catch((err) => {
+  log.error('Discord', `Login failed: ${err.message}`);
+  shutdown(1);
 });

@@ -1,25 +1,24 @@
 {
-  "name": "discord-music-bot",
-  "version": "1.0.0",
-  "description": "Modular Discord music bot with slash commands, ready for Lavalink",
+  "name": "trupe-music-discord",
+  "version": "2.0.0",
+  "description": "Modular Discord music bot with slash commands, Lavalink and SQLite",
   "main": "src/index.js",
   "type": "module",
-  "scripts": {
-    "start": "node src/index.js",
-    "dev": "node --watch src/index.js",
-    "register:commands": "node scripts/register-commands.js"
-  },
-  "keywords": [
-    "discord",
-    "music",
-    "bot",
-    "lavalink"
-  ],
-  "author": "",
   "license": "MIT",
+  "engines": {
+    "bun": ">=1.4"
+  },
+  "scripts": {
+    "start": "bun src/index.js",
+    "dev": "bun --watch src/index.js",
+    "register:commands": "bun scripts/register-commands.js",
+    "invite": "bun scripts/invite-url.js",
+    "backup": "bun scripts/backup.js",
+    "test": "bun test ./test"
+  },
   "dependencies": {
-    "discord.js": "^14.14.1",
+    "discord.js": "^14.22.0",
     "dotenv": "^16.4.5",
-    "lavalink-client": "^2.9.1"
+    "lavalink-client": "~2.11.2"
   }
 }
