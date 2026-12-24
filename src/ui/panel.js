@@ -30,23 +30,25 @@ function panelEmbed(player) {
 
 export function panelView(player) {
   const playing = Boolean(player?.queue.current);
-  const button = (action, label, emoji, disabled, style = ButtonStyle.Secondary) =>
-    new ButtonBuilder().setCustomId(`music:${action}`).setLabel(label).setEmoji(emoji).setStyle(style).setDisabled(disabled);
+  const loopMode = player?.repeatMode ?? 'off';
+  // Icons only: labelled buttons wrap unevenly on narrow screens.
+  const button = (action, emoji, disabled, style = ButtonStyle.Secondary) =>
+    new ButtonBuilder().setCustomId(`music:${action}`).setEmoji(emoji).setStyle(style).setDisabled(disabled);
 
   const rows = [
     new ActionRowBuilder().addComponents(
-      button('volDown', 'Down', '🔉', !player || player.volume <= 0),
-      button('previous', 'Back', '⏮️', !player?.queue.previous.length),
-      button('pause', player?.paused ? 'Resume' : 'Pause', player?.paused ? '▶️' : '⏸️', !playing, ButtonStyle.Primary),
-      button('skip', 'Skip', '⏭️', !playing),
-      button('volUp', 'Up', '🔊', !player || player.volume >= 100)
+      button('volDown', '🔉', !player || player.volume <= 0),
+      button('previous', '⏮️', !player?.queue.previous.length),
+      button('pause', player?.paused ? '▶️' : '⏸️', !playing, ButtonStyle.Primary),
+      button('skip', '⏭️', !playing),
+      button('volUp', '🔊', !player || player.volume >= 100)
     ),
     new ActionRowBuilder().addComponents(
-      button('loop', `Loop: ${player?.repeatMode ?? 'off'}`, '🔁', !player, player && player.repeatMode !== 'off' ? ButtonStyle.Success : ButtonStyle.Secondary),
-      button('stop', 'Stop', '⏹️', !player, ButtonStyle.Danger),
-      button('queue', 'Queue', '📋', !player),
-      button('filterReset', 'Reset filter', '🎚️', !player),
-      button('refresh', 'Refresh', '🔄', !player)
+      button('loop', loopMode === 'track' ? '🔂' : '🔁', !player, loopMode === 'off' ? ButtonStyle.Secondary : ButtonStyle.Success),
+      button('stop', '⏹️', !player, ButtonStyle.Danger),
+      button('queue', '📋', !player),
+      button('filterReset', '🎚️', !player),
+      button('refresh', '🔄', !player)
     ),
   ];
   return { embeds: [panelEmbed(player)], components: rows };

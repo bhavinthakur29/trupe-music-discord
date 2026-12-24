@@ -1,6 +1,8 @@
 import { log } from '../core/logger.js';
 import { errorEmbed, titleOf } from '../ui/embeds.js';
 
+const NOTICE_MS = 20_000;
+
 /** Reacts to what Lavalink reports: track changes, failures, disconnects and node restarts. */
 export function bindLifecycle({ client, manager, settings, players, sessions, panel }) {
   const connected = new Set();
@@ -8,7 +10,10 @@ export function bindLifecycle({ client, manager, settings, players, sessions, pa
 
   const notify = (player, text) => {
     const channel = player.textChannelId && client.channels.cache.get(player.textChannelId);
-    channel?.send({ embeds: [errorEmbed(text)] }).catch(() => {});
+    channel
+      ?.send({ embeds: [errorEmbed(text)] })
+      .then((message) => setTimeout(() => message.delete().catch(() => {}), NOTICE_MS).unref?.())
+      .catch(() => {});
   };
 
   manager.on('trackStart', (player) => {
@@ -23,12 +28,32 @@ export function bindLifecycle({ client, manager, settings, players, sessions, pa
     panel.refresh(player.guildId);
   });
 
+  /** Tracks already given their one quiet retry. */
+  const retried = new WeakSet();
+
   manager.on('trackError', (player, track, payload) => {
-    log.warn('Track', payload?.exception?.message ?? payload?.message ?? 'Playback error');
-    notify(player, `Couldn't play **${titleOf(track)}**.`);
+    const reason = String(payload?.exception?.message ?? payload?.message ?? 'Playback error').split('\n')[0];
+    // Failed before it really started: try once more without bothering anyone.
+    const early = track && player.queue.current === track && player.position < 3000;
+    if (early && !retried.has(track)) {
+      retried.add(track);
+      log.info('Track', `Retrying "${track.info?.title}": ${reason}`);
+      // The library moves to the next queued track next, so put this one there.
+      player.queue.tracks.unshift(track);
+      player.queue.current = null; // stops queue loop from adding a second copy
+      return;
+    }
+    log.warn('Track', `Gave up on "${track?.info?.title}": ${reason}`);
+    // Drop it, so loop mode can't keep replaying a broken track.
+    if (early) player.queue.current = null;
+    notify(player, `Couldn't play **${titleOf(track)}**, skipping it.`);
   });
 
-  manager.on('trackStuck', (player, track) => notify(player, `**${titleOf(track)}** got stuck, moving on.`));
+  manager.on('trackEnd', (player, track, payload) => {
+    if (track && payload?.reason === 'finished') retried.delete(track);
+  });
+
+  manager.on('trackStuck', (player, track) => notify(player, `**${titleOf(track)}** got stuck, skipping it.`));
 
   manager.on('playerDestroy', (player, reason) => {
     const { guildId } = player;

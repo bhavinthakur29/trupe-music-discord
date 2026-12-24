@@ -12,8 +12,18 @@ export function formatTime(ms) {
 
 export const lengthOf = (track) => (track.info.isStream ? '🔴 LIVE' : formatTime(track.info.duration));
 
+/** Drops "(Official Video)" noise and long credit lists from video titles. */
+function tidy(raw) {
+  const parts = raw
+    .replace(/\s*[([][^)\]]*\b(official|music video|lyrics?|lyrical|full (video|song)|visuali[sz]er)\b[^)\]]*[)\]]/gi, ' ')
+    .split('|')
+    .map((part) => part.replace(/\s+/g, ' ').replace(/ :/g, ':').trim())
+    .filter(Boolean);
+  return parts.slice(0, 2).join(' | ') || raw;
+}
+
 export function titleOf(track) {
-  const title = track?.info?.title ?? 'Unknown';
+  const title = tidy(track?.info?.title ?? 'Unknown');
   return escapeMarkdown(title.length > 80 ? `${title.slice(0, 79)}…` : title);
 }
 

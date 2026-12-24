@@ -8,7 +8,7 @@ import { openDatabase } from '../src/db/database.js';
 import { handleCommand } from '../src/interactions/commandRouter.js';
 import { handleButton } from '../src/interactions/buttons.js';
 import { panelView } from '../src/ui/panel.js';
-import { formatTime, parseTime } from '../src/ui/format.js';
+import { formatTime, parseTime, titleOf } from '../src/ui/format.js';
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const track = (name, info = {}) => ({
@@ -262,4 +262,34 @@ test('shutting down keeps the saved queue', async () => {
   app.sessions.saveAll();
   await app.sessions.leaveAll();
   assert.equal(app.settings.get('g').voiceChannelId, 'v1');
+});
+
+for (const mode of ['off', 'track', 'queue']) {
+  test(`a failing track is retried once, then dropped (loop ${mode})`, async () => {
+    const { play, app, names } = setup();
+    await play('A');
+    await play('B');
+    await app.players.setLoop('g', mode);
+    const player = app.players.get('g');
+    const notices = [];
+    app.client.channels.cache.set('t', { send: async (m) => (notices.push(m), { delete: async () => {} }) });
+    const fail = async () => {
+      const current = player.queue.current;
+      await player.node.trackError(player, current, { type: 'TrackExceptionEvent', exception: { message: 'boom' } });
+      await player.node.trackEnd(player, player.queue.current, { type: 'TrackEndEvent', reason: 'loadFailed' });
+    };
+    await fail();
+    assert.deepEqual(names(), ['A', 'B']);
+    assert.equal(notices.length, 0);
+    await fail();
+    assert.deepEqual(names(), ['B']);
+    assert.equal(notices.length, 1);
+    assert.ok(app.players.get('g'));
+  });
+}
+
+test('titles are tidied', () => {
+  assert.equal(titleOf(track('TU (Official Music Video): TALWIINDER | JACKIE SHROFF | NEELAM | SANJOY')), 'TU: TALWIINDER | JACKIE SHROFF');
+  assert.equal(titleOf(track('BOYFRIEND(MUSIC VIDEO) KARAN AUJLA| SUNANDA | IKKY')), 'BOYFRIEND KARAN AUJLA | SUNANDA');
+  assert.equal(titleOf(track('Song (Remix)')), 'Song (Remix)');
 });

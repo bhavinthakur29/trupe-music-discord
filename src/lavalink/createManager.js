@@ -13,6 +13,8 @@ export function createManager(client, config) {
     autoSkip: true,
     playerOptions: {
       applyVolumeAsFilter: false,
+      // A retry counts as a second error, so allow more before the library gives up on the player.
+      maxErrorsPerTime: { threshold: 35_000, maxAmount: 8 },
       defaultSearchPlatform: 'ytsearch',
       // A manual disconnect is respected: the player is destroyed, not reconnected.
       onDisconnect: { autoReconnect: false, destroyPlayer: true },
