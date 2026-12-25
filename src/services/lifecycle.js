@@ -4,7 +4,7 @@ import { errorEmbed, titleOf } from '../ui/embeds.js';
 const NOTICE_MS = 20_000;
 
 /** Reacts to what Lavalink reports: track changes, failures, disconnects and node restarts. */
-export function bindLifecycle({ client, manager, settings, players, sessions, panel }) {
+export function bindLifecycle({ client, manager, settings, players, sessions, panel, presence }) {
   const connected = new Set();
   const recovering = new Set();
 
@@ -20,6 +20,7 @@ export function bindLifecycle({ client, manager, settings, players, sessions, pa
     players.clearIdle(player.guildId);
     sessions.save(player);
     panel.refresh(player.guildId);
+    presence.check(player.guildId); // e.g. restored into an empty channel
   });
 
   manager.on('queueEnd', (player) => {
@@ -58,9 +59,11 @@ export function bindLifecycle({ client, manager, settings, players, sessions, pa
   manager.on('playerDestroy', (player, reason) => {
     const { guildId } = player;
     players.clearIdle(guildId);
+    presence.clear(guildId);
     if (recovering.has(guildId)) return;
     sessions.delete(guildId);
     panel.close(guildId);
+    if (reason === 'EmptyChannel') return;
     // Someone removed the bot on purpose, so don't come back.
     if (reason === 'Disconnected' || reason === 'ChannelDeleted') {
       settings.set(guildId, { voiceChannelId: null });

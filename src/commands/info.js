@@ -48,6 +48,7 @@ export const HELP_TEXT = [
   '**Voice** · `/join` `/leave` `/24x7`',
   '**Playback** · `/play` `/pause` `/resume` `/skip` `/stop` `/seek`',
   '**Queue** · `/queue` `/nowplaying` `/player`',
+  '**Edit queue** · `/playnext` `/shuffle` `/move` `/remove` `/clear`',
   '**Sound** · `/volume` `/loop` `/filter`',
 ].join('\n');
 

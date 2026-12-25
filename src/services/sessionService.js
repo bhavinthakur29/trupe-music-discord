@@ -14,7 +14,8 @@ export function createSessionService({ client, manager, settings, sessions, play
     return sessions.save(player.guildId, {
       voiceChannelId: player.voiceChannelId,
       textChannelId: player.textChannelId,
-      paused: player.paused,
+      // Our own empty-channel pause isn't kept: presence re-applies it after a restore.
+      paused: player.paused && !player.getData('autoPaused'),
       position: player.position,
       current,
       tracks,

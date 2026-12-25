@@ -32,6 +32,7 @@ export const config = {
   ownerId: env('BOT_OWNER_ID', '527489750815342625'),
   ownerGuildId: env('OWNER_GUILD_ID'),
   registerOnStart: env('REGISTER_ON_START', 'true') !== 'false',
+  emptyLeaveMs: int('EMPTY_LEAVE_MS', 180_000),
   idleMs: int('LAVALINK_IDLE_DESTROY_MS', 60_000),
   dbPath: env('DB_PATH', join(ROOT, 'data', 'trupe.db')),
   legacySettingsPath: join(ROOT, 'data', 'guildSettings.json'),

@@ -10,6 +10,11 @@ const command = (name, description) => new SlashCommandBuilder().setName(name).s
 /** Playback controls all require being in the bot's channel. */
 const inChannel = ({ app, member, guildId }) => requireSameChannel(member, app.players.get(guildId));
 
+const skipReply = (userId, result) => {
+  const after = result.next ? `Up next: **${titleOf(result.next)}**` : 'The queue is now empty.';
+  return card('Skipped', `<@${userId}> skipped **${titleOf(result.skipped)}**.\n${after}`);
+};
+
 const play = {
   data: command('play', 'Play a track by URL or search').addStringOption((o) =>
     o.setName('query').setDescription('Link or search words').setRequired(true).setMaxLength(500)
@@ -24,7 +29,7 @@ const play = {
     const player = app.players.get(guildId);
     if (player) requireSameChannel(member, player);
   },
-  async run({ app, interaction, member, guildId }) {
+  async run({ app, interaction, member, guildId }, { next = false } = {}) {
     const query = interaction.options.getString('query', true).trim();
     if (!query) throw new UserError('Give me a link or something to search for.');
     const result = await app.players.play({
@@ -33,6 +38,7 @@ const play = {
       textChannelId: interaction.channelId,
       query,
       requester: interaction.user,
+      next,
     });
     app.panel.refresh(guildId);
     if (!result.startedNow) return addedCard(result);
@@ -66,11 +72,21 @@ const skip = {
   data: command('skip', 'Skip the current track'),
   defer: true,
   check: inChannel,
-  async run({ app, guildId, user }) {
-    const { skipped, next } = await app.players.skip(guildId);
-    const after = next ? `Up next: **${titleOf(next)}**` : 'The queue is now empty.';
-    return card('Skipped', `<@${user.id}> skipped **${titleOf(skipped)}**.\n${after}`);
+  async run({ app, guildId, member, user }) {
+    const result = await app.players.voteSkip(guildId, member);
+    if (result.voted) {
+      return card('Vote to skip', `**${result.votes} of ${result.needed}** votes to skip **${titleOf(result.track)}**.`);
+    }
+    return skipReply(user.id, result);
   },
+};
+
+const playnext = {
+  ...play,
+  data: command('playnext', 'Add a track to the front of the queue').addStringOption((o) =>
+    o.setName('query').setDescription('Link or search words').setRequired(true).setMaxLength(500)
+  ),
+  run: (ctx) => play.run(ctx, { next: true }),
 };
 
 const stop = {
@@ -99,4 +115,4 @@ const seek = {
   },
 };
 
-export default [play, pause, resume, skip, stop, seek];
+export default [play, playnext, pause, resume, skip, stop, seek];

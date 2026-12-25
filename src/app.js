@@ -6,6 +6,7 @@ import { createManager } from './lavalink/createManager.js';
 import { createPlayerService } from './services/playerService.js';
 import { createSessionService } from './services/sessionService.js';
 import { createPanelService } from './services/panelService.js';
+import { createPresenceService } from './services/presenceService.js';
 import { bindLifecycle } from './services/lifecycle.js';
 
 /** Wires the layers together. Tests build the same app with a fake client. */
@@ -16,7 +17,8 @@ export function createApp({ client, config, db }) {
   const players = createPlayerService({ client, manager, settings, config, spotify });
   const sessions = createSessionService({ client, manager, settings, sessions: createSessionRepository(db), players });
   const panel = createPanelService({ client, settings, players });
-  const app = { client, config, settings, manager, players, sessions, panel };
+  const presence = createPresenceService({ client, settings, players, panel, config });
+  const app = { client, config, settings, manager, players, sessions, panel, presence };
   bindLifecycle(app);
   return app;
 }

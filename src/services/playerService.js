@@ -4,6 +4,8 @@ import { UserError } from '../core/errors.js';
 import { createLock } from '../core/lock.js';
 import { log } from '../core/logger.js';
 import { parseSpotify } from './spotifyService.js';
+import { listenersIn } from './presenceService.js';
+import { isManager } from './permissions.js';
 
 export const MAX_QUEUE = 500;
 export const LOOP_MODES = ['off', 'track', 'queue'];
@@ -12,6 +14,8 @@ export const LOOP_MODES = ['off', 'track', 'queue'];
 export function createPlayerService({ client, manager, settings, config, spotify }) {
   const lock = createLock();
   const idleTimers = new Map();
+  /** guildId -> { track, voters } for the song being voted on. */
+  const skipVotes = new Map();
 
   const get = (guildId) => manager.getPlayer(guildId);
 
@@ -134,6 +138,32 @@ export function createPlayerService({ client, manager, settings, config, spotify
     return ahead.reduce((sum, t) => sum + (t.info.duration ?? 0), 0) - player.position;
   }
 
+  async function skipNow(player) {
+    const skipped = player.queue.current;
+    const next = player.queue.tracks[0] ?? null;
+    await player.skip(0, false);
+    player.paused = false;
+    player.setData('autoPaused', false);
+    return { skipped, next };
+  }
+
+  /** Turns a 1-based /queue number into an index, or explains why it can't. */
+  function indexOf(player, position) {
+    const count = player.queue.tracks.length;
+    if (!count) throw new UserError('There is nothing waiting in the queue.');
+    if (position < 1 || position > count) throw new UserError(`Pick a number from 1 to ${count}.`);
+    return position - 1;
+  }
+
+  /** Locks, edits the upcoming list in place, then lets the library save it. */
+  const editQueue = (guildId, change) =>
+    lock(guildId, async () => {
+      const player = need(guildId);
+      const result = await change(player, player.queue.tracks);
+      await player.queue.utils.save();
+      return result;
+    });
+
   return {
     get,
     need,
@@ -145,7 +175,7 @@ export function createPlayerService({ client, manager, settings, config, spotify
 
     join: (guildId, channel, textChannelId) => lock(guildId, () => connect(guildId, channel, textChannelId)),
 
-    async play({ guildId, channel, textChannelId, query, requester }) {
+    async play({ guildId, channel, textChannelId, query, requester, next = false }) {
       const player = await lock(guildId, () => connect(guildId, channel, textChannelId));
       // Search outside the lock so a slow lookup never delays skip or pause.
       clearIdle(guildId); // don't time out in the middle of a slow search
@@ -160,10 +190,10 @@ export function createPlayerService({ client, manager, settings, config, spotify
         const startedNow = !player.queue.current;
         let tracks = select(response).slice(0, room);
         if (startedNow) tracks = await findFirst(player, tracks);
-        const index = player.queue.tracks.length;
+        const index = next ? 0 : player.queue.tracks.length;
         const waitMs = startedNow ? 0 : waitBefore(player, index);
         clearIdle(guildId);
-        await player.queue.add(tracks);
+        await player.queue.add(tracks, next && player.queue.tracks.length ? 0 : undefined);
         if (startedNow) {
           await player.play({ paused: false });
           player.paused = false;
@@ -182,29 +212,99 @@ export function createPlayerService({ client, manager, settings, config, spotify
     pause: (guildId) =>
       lock(guildId, async () => {
         const player = needTrack(guildId);
+        player.setData('autoPaused', false);
         if (!player.paused) await player.pause();
       }),
 
     resume: (guildId) =>
       lock(guildId, async () => {
         const player = needTrack(guildId);
+        player.setData('autoPaused', false);
         if (player.paused) await player.resume();
       }),
 
     togglePause: (guildId) =>
       lock(guildId, async () => {
         const player = needTrack(guildId);
+        player.setData('autoPaused', false);
         await (player.paused ? player.resume() : player.pause());
       }),
 
-    skip: (guildId) =>
+    skip: (guildId) => lock(guildId, () => skipNow(needTrack(guildId))),
+
+    /** A majority of listeners must agree. Managers, the owner and the requester skip at once. */
+    voteSkip: (guildId, member) =>
       lock(guildId, async () => {
         const player = needTrack(guildId);
-        const skipped = player.queue.current;
-        const next = player.queue.tracks[0] ?? null;
-        await player.skip(0, false);
-        player.paused = false;
-        return { skipped, next };
+        const track = player.queue.current;
+        const guild = client.guilds.cache.get(guildId);
+        const channel = guild?.channels.cache.get(player.voiceChannelId);
+        const needed = Math.floor(listenersIn(guild, player.voiceChannelId) / 2) + 1;
+        const instant = isManager(member) || member.id === config.ownerId || track.requester?.id === member.id;
+        if (!instant && needed > 1) {
+          let vote = skipVotes.get(guildId);
+          if (vote?.track !== track) skipVotes.set(guildId, (vote = { track, voters: new Set() }));
+          vote.voters.add(member.id);
+          // Only people still listening count.
+          const votes = [...vote.voters].filter((id) => channel?.members.has(id)).length;
+          if (votes < needed) return { voted: true, votes, needed, track };
+        }
+        skipVotes.delete(guildId);
+        return skipNow(player);
+      }),
+
+    shuffle: (guildId) =>
+      editQueue(guildId, async (player, tracks) => {
+        if (tracks.length < 2) throw new UserError('Add at least two tracks to shuffle.');
+        for (let i = tracks.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          [tracks[i], tracks[j]] = [tracks[j], tracks[i]];
+        }
+        return tracks.length;
+      }),
+
+    remove: (guildId, position) =>
+      editQueue(guildId, (player, tracks) => tracks.splice(indexOf(player, position), 1)[0]),
+
+    move: (guildId, from, to) =>
+      editQueue(guildId, (player, tracks) => {
+        const source = indexOf(player, from);
+        const target = Math.min(Math.max(to, 1), tracks.length) - 1;
+        const [track] = tracks.splice(source, 1);
+        tracks.splice(target, 0, track);
+        return { track, position: target + 1 };
+      }),
+
+    clear: (guildId) =>
+      editQueue(guildId, (player, tracks) => {
+        if (!tracks.length) throw new UserError('There is nothing waiting in the queue.');
+        return tracks.splice(0).length;
+      }),
+
+    autoPause: (guildId) =>
+      lock(guildId, async () => {
+        const player = get(guildId);
+        if (!player?.queue.current || player.paused) return false;
+        await player.pause();
+        player.setData('autoPaused', true);
+        return true;
+      }),
+
+    /** Only undoes our own pause, never one a person chose. */
+    autoResume: (guildId) =>
+      lock(guildId, async () => {
+        const player = get(guildId);
+        if (!player?.getData('autoPaused')) return false;
+        player.setData('autoPaused', false);
+        if (!player.queue.current || !player.paused) return false;
+        await player.resume();
+        return true;
+      }),
+
+    /** Leaves an empty channel without forgetting it was the last one used. */
+    leaveEmpty: (guildId) =>
+      lock(guildId, async () => {
+        await get(guildId)?.destroy('EmptyChannel');
       }),
 
     previous: (guildId) =>

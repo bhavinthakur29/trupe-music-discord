@@ -18,6 +18,11 @@ export function registerEvents(app) {
     if (command) await handleCommand(app, command, interaction);
   });
 
+  // Someone joined, left or moved: pause, resume or start the leave timer.
+  client.on(Events.VoiceStateUpdate, (before, after) => {
+    if (before.channelId !== after.channelId) app.presence.check(after.guild.id);
+  });
+
   client.on(Events.MessageCreate, (message) => {
     const direct = { ignoreEveryone: true, ignoreRoles: true, ignoreRepliedUser: true };
     if (message.author.bot || !message.mentions.has(client.user, direct)) return;

@@ -65,7 +65,7 @@ function interaction({ guild, channel, options = [], voice = 'v1', manage = fals
   const fake = {
     guildId: 'g', channelId: 't', commandName: 'x', createdTimestamp: Date.now(),
     user: { id: userId, username: 'u' },
-    member: { guild, voice: voice ? { channelId: voice, channel: channel(voice) } : {}, permissions: { has: () => manage } },
+    member: { id: userId, guild, voice: voice ? { channelId: voice, channel: channel(voice) } : {}, permissions: { has: () => manage } },
     options: new CommandInteractionOptionResolver({}, options, {}),
     message: { id: 'panel', channelId: 't' },
     isChatInputCommand: () => true,
@@ -209,13 +209,17 @@ test('listeners are protected and 24/7 needs a manager', async () => {
 });
 
 test('every command runs for someone in the channel', async () => {
-  const values = { play: ['query', 3, 'Z'], seek: ['time', 3, '10'], volume: ['level', 4, 50], loop: ['mode', 3, 'queue'], filter: ['preset', 3, 'Rock'] };
+  const values = { play: ['query', 3, 'Z'], seek: ['time', 3, '10'], volume: ['level', 4, 50], loop: ['mode', 3, 'queue'], filter: ['preset', 3, 'Rock'], playnext: ['query', 3, 'N'], remove: ['position', 4, 1] };
   for (const [name, command] of commands) {
     const { app, guild, channel, play } = setup();
     await play('A');
     await play('B');
+    await play('C');
     const [option, type, value] = values[name] ?? [];
-    const fake = interaction({ guild, channel, manage: true, userId: 'owner', options: option ? [{ name: option, type, value }] : [] });
+    const options = name === 'move'
+      ? [{ name: 'from', type: 4, value: 2 }, { name: 'to', type: 4, value: 1 }]
+      : option ? [{ name: option, type, value }] : [];
+    const fake = interaction({ guild, channel, manage: true, userId: 'owner', options });
     await handleCommand(app, command, fake);
     const errors = fake.log.filter(([m, p]) => m === 'followUp' || p?.embeds?.[0]?.data.color === 0xed4245);
     assert.deepEqual(errors, [], name);
@@ -357,4 +361,80 @@ test('spotify links are for the owner only', async () => {
   const fake = interaction({ guild, channel, options: [{ name: 'query', type: 3, value: playlist }] });
   await handleCommand(app, commands.get('play'), fake);
   assert.match(fake.log[0][1].embeds[0].data.description, /only available to the bot owner/);
+});
+
+test('queue editing and play next', async () => {
+  const { app, play, channel, names } = setup();
+  for (const name of ['A', 'B', 'C', 'D']) await play(name);
+  await app.players.move('g', 3, 1);
+  assert.deepEqual(names(), ['A', 'D', 'B', 'C']);
+  await app.players.remove('g', 2);
+  assert.deepEqual(names(), ['A', 'D', 'C']);
+  await assert.rejects(app.players.remove('g', 9), /from 1 to 2/);
+  await app.players.play({ guildId: 'g', channel: channel('v1'), query: 'N', requester: { id: 'u' }, next: true });
+  assert.deepEqual(names(), ['A', 'N', 'D', 'C']);
+  assert.equal(await app.players.shuffle('g'), 3);
+  assert.equal(await app.players.clear('g'), 3);
+  assert.deepEqual(names(), ['A']);
+});
+
+test('vote skip needs a majority unless you are allowed to skip', async () => {
+  const { app, play, guild } = setup();
+  await play('A');
+  await play('B');
+  const members = guild.channels.cache.get('v1').members;
+  for (const id of ['x', 'y']) members.set(id, { user: { bot: false } });
+  const voter = (id, manage = false) => ({ id, permissions: { has: () => manage } });
+  assert.deepEqual((await app.players.voteSkip('g', voter('x'))).votes, 1);
+  assert.equal((await app.players.voteSkip('g', voter('x'))).votes, 1); // no double voting
+  assert.equal((await app.players.voteSkip('g', voter('y'))).skipped.info.title, 'A');
+});
+
+const presenceSetup = (options) => {
+  const bot = setup(options);
+  const members = bot.guild.channels.cache.get('v1').members;
+  return { ...bot, members, leaveAll: () => members.clear(), join: () => members.set('u', { user: { bot: false } }) };
+};
+
+test('empty channel pauses, resumes on return, then leaves', async () => {
+  const bot = presenceSetup();
+  bot.app.config.emptyLeaveMs = 50;
+  await bot.play('A');
+  bot.leaveAll();
+  await bot.app.presence.check('g');
+  assert.equal(bot.app.players.get('g').paused, true);
+  bot.join();
+  await bot.app.presence.check('g');
+  assert.equal(bot.app.players.get('g').paused, false);
+  await sleep(90);
+  assert.ok(bot.app.players.get('g'));
+  bot.leaveAll();
+  await bot.app.presence.check('g');
+  await sleep(90);
+  assert.equal(bot.app.players.get('g'), undefined);
+});
+
+test('24/7 waits paused in an empty channel', async () => {
+  const bot = presenceSetup();
+  bot.app.config.emptyLeaveMs = 20;
+  await bot.play('A');
+  bot.app.settings.set('g', { stayConnected: true });
+  bot.leaveAll();
+  await bot.app.presence.check('g');
+  await sleep(60);
+  assert.equal(bot.app.players.get('g').paused, true);
+  bot.app.sessions.saveAll();
+  assert.equal(JSON.parse(bot.db.prepare('SELECT data FROM sessions').get().data).paused, false);
+});
+
+test('a pause chosen by a person is not undone', async () => {
+  const bot = presenceSetup();
+  await bot.play('A');
+  await bot.app.players.pause('g');
+  bot.leaveAll();
+  await bot.app.presence.check('g');
+  bot.join();
+  await bot.app.presence.check('g');
+  assert.equal(bot.app.players.get('g').paused, true);
+  bot.app.presence.clear('g');
 });

@@ -1,10 +1,10 @@
 import { requireSameChannel } from '../services/permissions.js';
-import { queueView } from '../ui/embeds.js';
+import { card, queueView } from '../ui/embeds.js';
 import { PRIVATE, replyError } from './reply.js';
 
 const ACTIONS = {
   pause: (players, guildId) => players.togglePause(guildId),
-  skip: (players, guildId) => players.skip(guildId),
+  skip: (players, guildId, member) => players.voteSkip(guildId, member),
   previous: (players, guildId) => players.previous(guildId),
   stop: (players, guildId) => players.stop(guildId),
   loop: (players, guildId) => players.cycleLoop(guildId),
@@ -29,8 +29,12 @@ export async function handleButton(app, interaction) {
     if (!action) return;
     if (value !== 'refresh') requireSameChannel(member, app.players.get(guildId));
     await interaction.deferUpdate();
-    await action(app.players, guildId);
+    const result = await action(app.players, guildId, member);
     app.panel.adopt(guildId, interaction.message);
+    if (result?.voted) {
+      await interaction.followUp(card('Vote to skip', `<@${member.id}> voted: **${result.votes} of ${result.needed}**.`));
+      return;
+    }
     // Skip and Back redraw when the new track starts; everything else redraws now.
     if (value !== 'skip' && value !== 'previous') await interaction.editReply(app.panel.view(guildId));
     // Stop may have removed the player before this panel was adopted.
