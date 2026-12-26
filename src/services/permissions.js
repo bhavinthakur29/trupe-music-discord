@@ -1,5 +1,6 @@
 import { PermissionFlagsBits } from 'discord.js';
 import { UserError } from '../core/errors.js';
+import { listenersIn } from './presenceService.js';
 
 export const isManager = (member) => Boolean(member.permissions?.has(PermissionFlagsBits.ManageGuild));
 
@@ -32,4 +33,23 @@ export function requireFree(member, player) {
 export function requireJoinable(channel) {
   if (!channel.isVoiceBased()) throw new UserError('That is not a voice channel.');
   if (!channel.joinable) throw new UserError(`I can't join <#${channel.id}>. Check my permissions and the user limit.`);
+}
+
+/** Managers, the bot owner and the DJ role. */
+export function isDj(app, member, guildId) {
+  const role = app.settings.get(guildId).djRoleId;
+  return isManager(member) || member.id === app.config.ownerId || Boolean(role && member.roles?.cache?.has(role));
+}
+
+/** Only matters once a DJ role is set, and never for someone listening alone. */
+export function mayTakeOver(app, member, guildId) {
+  if (!app.settings.get(guildId).djRoleId || isDj(app, member, guildId)) return true;
+  const player = app.players.get(guildId);
+  return !player || listenersIn(member.guild, player.voiceChannelId) <= 1;
+}
+
+export const djOnly = (app, guildId) => new UserError(`Only <@&${app.settings.get(guildId).djRoleId}> can do that.`);
+
+export function requireDj(app, member, guildId) {
+  if (!mayTakeOver(app, member, guildId)) throw djOnly(app, guildId);
 }

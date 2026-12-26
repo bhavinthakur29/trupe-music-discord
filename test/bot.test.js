@@ -438,3 +438,57 @@ test('a pause chosen by a person is not undone', async () => {
   assert.equal(bot.app.players.get('g').paused, true);
   bot.app.presence.clear('g');
 });
+
+test('a DJ role limits who can take over', async () => {
+  const { app, guild, channel, play, names } = setup();
+  await play('A');
+  await play('B');
+  guild.channels.cache.get('v1').members.set('x', { user: { bot: false } });
+  app.settings.set('g', { djRoleId: 'dj' });
+  const run = async (name, options = [], extra = {}) => {
+    const fake = interaction({ guild, channel, userId: 'x', options, ...extra });
+    await handleCommand(app, commands.get(name), fake);
+    return JSON.stringify(fake.log);
+  };
+  for (const name of ['stop', 'clear', 'shuffle']) assert.match(await run(name), /can do that/, name);
+  assert.match(await run('remove', [{ name: 'position', type: 4, value: 1 }]), /can do that/);
+  assert.deepEqual(names(), ['A', 'B']);
+  const button = Object.assign(interaction({ guild, channel, userId: 'x' }), { customId: 'music:stop', isChatInputCommand: () => false });
+  await handleButton(app, button);
+  assert.ok(app.players.get('g'));
+  await run('clear', [], { manage: true });
+  assert.deepEqual(names(), ['A']);
+});
+
+test('the remove button takes back your own addition only', async () => {
+  const { app, guild, channel, play, names } = setup();
+  await play('A');
+  const added = await play('B');
+  await play('C');
+  guild.channels.cache.get('v1').members.set('x', { user: { bot: false } });
+  const press = async (userId) => {
+    const fake = Object.assign(interaction({ guild, channel, userId }), { customId: `undo:${added.undoId}`, isChatInputCommand: () => false });
+    await handleButton(app, fake);
+    return JSON.stringify(fake.log);
+  };
+  assert.match(await press('x'), /person who added it/);
+  assert.deepEqual(names(), ['A', 'B', 'C']);
+  assert.match(await press('u'), /Removed from queue/);
+  assert.deepEqual(names(), ['A', 'C']);
+  assert.match(await press('u'), /any more/);
+});
+
+test('search suggestions wait for typing to stop', async () => {
+  const { app } = setup();
+  let searches = 0;
+  for (const node of app.manager.nodeManager.nodes.values()) {
+    node.search = async (q) => (searches++, { tracks: [track(q.query)] });
+  }
+  const user = { id: 'u' };
+  const [early, final] = await Promise.all([app.search.suggest('tal', user), app.search.suggest('talwi', user)]);
+  assert.deepEqual(early, []);
+  assert.equal(final[0].value, 'https://x.test/a');
+  await app.search.suggest('talwi', user);
+  assert.equal(searches, 1);
+  assert.deepEqual(await app.search.suggest('https://youtu.be/x', user), []);
+});

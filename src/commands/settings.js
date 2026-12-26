@@ -93,4 +93,27 @@ const stay = {
   },
 };
 
-export default [volume, loop, filter, stay];
+const dj = {
+  data: command('dj', 'Show or set the DJ role')
+    .addRoleOption((o) => o.setName('role').setDescription('Role allowed to control the queue'))
+    .addBooleanOption((o) => o.setName('off').setDescription('Remove the DJ role')),
+  private: () => true,
+  check({ interaction, member }) {
+    const changing = interaction.options.getRole('role') || interaction.options.getBoolean('off');
+    if (changing && !isManager(member)) throw new UserError('You need the **Manage Server** permission to change the DJ role.');
+  },
+  async run({ app, interaction, guildId }) {
+    const role = interaction.options.getRole('role');
+    if (interaction.options.getBoolean('off')) app.settings.set(guildId, { djRoleId: null });
+    else if (role) app.settings.set(guildId, { djRoleId: role.id });
+    const current = app.settings.get(guildId).djRoleId;
+    return card(
+      'DJ role',
+      current
+        ? `<@&${current}> controls stop, seek, previous and the queue order. Others vote to skip.`
+        : 'No DJ role. Everyone in the channel can control the queue.'
+    );
+  },
+};
+
+export default [volume, loop, filter, stay, dj];

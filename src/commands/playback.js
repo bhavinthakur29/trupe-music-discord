@@ -1,11 +1,20 @@
 import { SlashCommandBuilder } from 'discord.js';
-import { requireFree, requireJoinable, requireSameChannel, requireVoice } from '../services/permissions.js';
+import { requireDj, requireFree, requireJoinable, requireSameChannel, requireVoice } from '../services/permissions.js';
 import { UserError } from '../core/errors.js';
 import { parseSpotify } from '../services/spotifyService.js';
 import { addedCard, card, titleOf } from '../ui/embeds.js';
 import { formatTime, parseTime } from '../ui/format.js';
 
 const command = (name, description) => new SlashCommandBuilder().setName(name).setDescription(description);
+
+const queryOption = (o) =>
+  o.setName('query').setDescription('Link or search words').setRequired(true).setMaxLength(500).setAutocomplete(true);
+
+/** For actions that override what others are hearing. */
+const takeOver = (ctx) => {
+  inChannel(ctx);
+  requireDj(ctx.app, ctx.member, ctx.guildId);
+};
 
 /** Playback controls all require being in the bot's channel. */
 const inChannel = ({ app, member, guildId }) => requireSameChannel(member, app.players.get(guildId));
@@ -16,9 +25,7 @@ const skipReply = (userId, result) => {
 };
 
 const play = {
-  data: command('play', 'Play a track by URL or search').addStringOption((o) =>
-    o.setName('query').setDescription('Link or search words').setRequired(true).setMaxLength(500)
-  ),
+  data: command('play', 'Play a track by URL or search').addStringOption(queryOption),
   defer: true,
   check({ app, interaction, member, user, guildId }) {
     if (parseSpotify(interaction.options.getString('query', true).trim()) && user.id !== app.config.ownerId) {
@@ -83,16 +90,18 @@ const skip = {
 
 const playnext = {
   ...play,
-  data: command('playnext', 'Add a track to the front of the queue').addStringOption((o) =>
-    o.setName('query').setDescription('Link or search words').setRequired(true).setMaxLength(500)
-  ),
+  data: command('playnext', 'Add a track to the front of the queue').addStringOption(queryOption),
+  check(ctx) {
+    play.check(ctx);
+    requireDj(ctx.app, ctx.member, ctx.guildId);
+  },
   run: (ctx) => play.run(ctx, { next: true }),
 };
 
 const stop = {
   data: command('stop', 'Stop playback and clear the queue'),
   defer: true,
-  check: inChannel,
+  check: takeOver,
   async run({ app, guildId }) {
     const { left } = await app.players.stop(guildId);
     return card('Stopped', left ? 'Queue cleared and I left the channel.' : 'Queue cleared. Staying here (24/7 is on).');
@@ -105,7 +114,7 @@ const seek = {
   ),
   defer: true,
   check(ctx) {
-    inChannel(ctx);
+    takeOver(ctx);
     parseTime(ctx.interaction.options.getString('time', true));
   },
   async run({ app, interaction, guildId }) {

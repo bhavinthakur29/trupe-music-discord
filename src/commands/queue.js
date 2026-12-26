@@ -1,5 +1,5 @@
 import { SlashCommandBuilder } from 'discord.js';
-import { requireSameChannel } from '../services/permissions.js';
+import { djOnly, mayTakeOver, requireDj, requireSameChannel } from '../services/permissions.js';
 import { card, titleOf } from '../ui/embeds.js';
 
 const command = (name, description) => new SlashCommandBuilder().setName(name).setDescription(description);
@@ -7,11 +7,16 @@ const inChannel = ({ app, member, guildId }) => requireSameChannel(member, app.p
 const position = (name, description) => (o) =>
   o.setName(name).setDescription(description).setRequired(true).setMinValue(1);
 
-/** Queue edits share one shape: check the channel, change the queue, redraw the panel. */
-const edit = (data, run) => ({
+const inChannelAsDj = (ctx) => {
+  inChannel(ctx);
+  requireDj(ctx.app, ctx.member, ctx.guildId);
+};
+
+/** Queue edits share one shape: check who's asking, change the queue, redraw the panel. */
+const edit = (data, run, check = inChannelAsDj) => ({
   data,
   defer: true,
-  check: inChannel,
+  check,
   async run(ctx) {
     const reply = await run(ctx);
     ctx.app.panel.refresh(ctx.guildId);
@@ -26,10 +31,15 @@ export default [
   }),
   edit(
     command('remove', 'Remove a track from the queue').addIntegerOption(position('position', 'Number shown in /queue')),
-    async ({ app, interaction, guildId }) => {
-      const track = await app.players.remove(guildId, interaction.options.getInteger('position', true));
+    async ({ app, interaction, member, guildId }) => {
+      // With a DJ role set, others may still remove what they added themselves.
+      const allow = (track) => {
+        if (track.requester?.id !== member.id && !mayTakeOver(app, member, guildId)) throw djOnly(app, guildId);
+      };
+      const track = await app.players.remove(guildId, interaction.options.getInteger('position', true), allow);
       return card('Removed', `**${titleOf(track)}**`);
-    }
+    },
+    inChannel
   ),
   edit(
     command('move', 'Move a track to another place in the queue')

@@ -22,6 +22,7 @@ const MIGRATIONS = [
      id            INTEGER PRIMARY KEY CHECK (id = 1),
      refresh_token TEXT NOT NULL
    );`,
+  `ALTER TABLE guild_settings ADD COLUMN dj_role_id TEXT;`,
 ];
 
 export function openDatabase(path) {

@@ -1,5 +1,6 @@
-import { requireSameChannel } from '../services/permissions.js';
-import { card, queueView } from '../ui/embeds.js';
+import { djOnly, isDj, requireDj, requireSameChannel } from '../services/permissions.js';
+import { UserError } from '../core/errors.js';
+import { card, queueView, titleOf } from '../ui/embeds.js';
 import { PRIVATE, replyError } from './reply.js';
 
 const ACTIONS = {
@@ -21,6 +22,7 @@ export async function handleButton(app, interaction) {
     if (scope === 'queue') {
       return await interaction.update(queueView(app.players.get(guildId), Number(value)));
     }
+    if (scope === 'undo') return await undo(app, interaction, value);
     if (scope !== 'music') return;
     if (value === 'queue') {
       return await interaction.reply({ ...queueView(app.players.get(guildId)), flags: PRIVATE });
@@ -28,6 +30,7 @@ export async function handleButton(app, interaction) {
     const action = ACTIONS[value];
     if (!action) return;
     if (value !== 'refresh') requireSameChannel(member, app.players.get(guildId));
+    if (value === 'stop' || value === 'previous') requireDj(app, member, guildId);
     await interaction.deferUpdate();
     const result = await action(app.players, guildId, member);
     app.panel.adopt(guildId, interaction.message);
@@ -42,4 +45,20 @@ export async function handleButton(app, interaction) {
   } catch (err) {
     await replyError(interaction, err);
   }
+}
+
+/** The "Remove" button under "Added to queue": for whoever added it, or a DJ. */
+async function undo(app, interaction, id) {
+  const { guildId, member } = interaction;
+  requireSameChannel(member, app.players.get(guildId));
+  const entry = app.players.addition(id);
+  if (entry && entry.userId !== member.id && !isDj(app, member, guildId)) {
+    if (app.settings.get(guildId).djRoleId) throw djOnly(app, guildId);
+    throw new UserError('Only the person who added it can use this button.');
+  }
+  await interaction.deferUpdate();
+  const removed = await app.players.undo(id);
+  const what = removed.length === 1 ? `**${titleOf(removed[0])}**` : `**${removed.length} tracks**`;
+  app.panel.refresh(guildId);
+  await interaction.editReply({ ...card('Removed from queue', what), components: [] });
 }

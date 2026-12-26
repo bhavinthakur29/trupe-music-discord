@@ -8,6 +8,7 @@ const COLUMNS = {
   voiceChannelId: 'voice_channel_id',
   panelChannelId: 'panel_channel_id',
   panelMessageId: 'panel_message_id',
+  djRoleId: 'dj_role_id',
 };
 
 const toSettings = (row) => ({
@@ -18,6 +19,7 @@ const toSettings = (row) => ({
   voiceChannelId: row.voice_channel_id,
   panelChannelId: row.panel_channel_id,
   panelMessageId: row.panel_message_id,
+  djRoleId: row.dj_role_id ?? null,
 });
 
 export function createSettingsRepository(db) {

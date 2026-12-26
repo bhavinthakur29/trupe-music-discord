@@ -2,6 +2,7 @@ import { ActivityType, Events } from 'discord.js';
 import { commands } from '../commands/index.js';
 import { HELP_TEXT } from '../commands/info.js';
 import { log } from '../core/logger.js';
+import { handleAutocomplete } from '../interactions/autocomplete.js';
 import { handleButton } from '../interactions/buttons.js';
 import { handleCommand } from '../interactions/commandRouter.js';
 import { syncCommands } from '../core/registrar.js';
@@ -12,6 +13,7 @@ export function registerEvents(app) {
 
   client.on(Events.InteractionCreate, async (interaction) => {
     if (!interaction.inCachedGuild()) return;
+    if (interaction.isAutocomplete()) return handleAutocomplete(app, interaction);
     if (interaction.isButton()) return handleButton(app, interaction);
     if (!interaction.isChatInputCommand()) return;
     const command = commands.get(interaction.commandName);

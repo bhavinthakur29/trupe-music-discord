@@ -16,6 +16,16 @@ export function createPlayerService({ client, manager, settings, config, spotify
   const idleTimers = new Map();
   /** guildId -> { track, voters } for the song being voted on. */
   const skipVotes = new Map();
+  /** Recent additions, so their "Remove" button knows what to take out. */
+  const additions = new Map();
+  let additionCount = 0;
+
+  function remember(guildId, userId, tracks) {
+    const id = `${Date.now().toString(36)}-${++additionCount}`;
+    additions.set(id, { guildId, userId, tracks });
+    if (additions.size > 100) additions.delete(additions.keys().next().value);
+    return id;
+  }
 
   const get = (guildId) => manager.getPlayer(guildId);
 
@@ -200,6 +210,7 @@ export function createPlayerService({ client, manager, settings, config, spotify
         }
         return {
           startedNow,
+          undoId: startedNow ? null : remember(guildId, requester.id, tracks),
           waitMs,
           position: index + 1,
           added: tracks.length,
@@ -240,7 +251,12 @@ export function createPlayerService({ client, manager, settings, config, spotify
         const guild = client.guilds.cache.get(guildId);
         const channel = guild?.channels.cache.get(player.voiceChannelId);
         const needed = Math.floor(listenersIn(guild, player.voiceChannelId) / 2) + 1;
-        const instant = isManager(member) || member.id === config.ownerId || track.requester?.id === member.id;
+        const djRole = settings.get(guildId).djRoleId;
+        const instant =
+          isManager(member) ||
+          member.id === config.ownerId ||
+          track.requester?.id === member.id ||
+          Boolean(djRole && member.roles?.cache?.has(djRole));
         if (!instant && needed > 1) {
           let vote = skipVotes.get(guildId);
           if (vote?.track !== track) skipVotes.set(guildId, (vote = { track, voters: new Set() }));
@@ -263,8 +279,29 @@ export function createPlayerService({ client, manager, settings, config, spotify
         return tracks.length;
       }),
 
-    remove: (guildId, position) =>
-      editQueue(guildId, (player, tracks) => tracks.splice(indexOf(player, position), 1)[0]),
+    /** `allow` runs under the lock, so it judges the track that is really removed. */
+    remove: (guildId, position, allow = () => {}) =>
+      editQueue(guildId, (player, tracks) => {
+        const index = indexOf(player, position);
+        allow(tracks[index]);
+        return tracks.splice(index, 1)[0];
+      }),
+
+    addition: (id) => additions.get(id),
+
+    /** Takes back whatever is still waiting from one addition. */
+    undo: (id) => {
+      const entry = additions.get(id);
+      if (!entry) throw new UserError("That can't be removed from here any more. Use `/remove`.");
+      return editQueue(entry.guildId, (player, tracks) => {
+        const mine = new Set(entry.tracks);
+        const removed = tracks.filter((t) => mine.has(t));
+        if (!removed.length) throw new UserError('That is already playing or gone from the queue.');
+        for (let i = tracks.length - 1; i >= 0; i--) if (mine.has(tracks[i])) tracks.splice(i, 1);
+        additions.delete(id);
+        return removed;
+      });
+    },
 
     move: (guildId, from, to) =>
       editQueue(guildId, (player, tracks) => {

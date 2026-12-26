@@ -16,10 +16,14 @@ export const errorEmbed = (text) => new EmbedBuilder().setColor(0xed4245).setDes
 
 export const card = (title, description) => ({ embeds: [embed(title, description)] });
 
-export function addedCard({ track, added, playlist, position, waitMs }) {
+export function addedCard({ track, added, playlist, position, waitMs, undoId }) {
   const what = playlist ? `**${added} tracks** from **${playlist}**` : `**${titleOf(track)}** \`${lengthOf(track)}\``;
   const wait = waitMs == null ? '' : ` · starts in about ${formatTime(waitMs)}`;
-  return { embeds: [embed('Added to queue', what).setFooter({ text: `Position ${position}${wait}` })] };
+  const undo = new ButtonBuilder().setCustomId(`undo:${undoId}`).setLabel('Remove').setStyle(ButtonStyle.Secondary);
+  return {
+    embeds: [embed('Added to queue', what).setFooter({ text: `Position ${position}${wait}` })],
+    components: undoId ? [new ActionRowBuilder().addComponents(undo)] : [],
+  };
 }
 
 export function queueView(player, page = 0) {
