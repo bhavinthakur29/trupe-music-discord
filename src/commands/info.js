@@ -51,7 +51,7 @@ export const HELP_TEXT = [
   '**Edit queue** · `/playnext` `/shuffle` `/move` `/remove` `/clear` `/jump`',
   '**Sound** · `/volume` `/loop` `/filter` `/equalizer`',
   '**Playlists** · `/playlist` save, play, list, delete',
-  '**Settings** · `/dj`',
+  '**Settings** · `/settings` `/dj`',
 ].join('\n');
 
 export default [player, nowplaying, queue, ping, help];

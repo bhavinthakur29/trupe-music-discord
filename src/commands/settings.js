@@ -2,7 +2,7 @@ import { SlashCommandBuilder } from 'discord.js';
 import { isManager, requireDj, requireSameChannel, requireSoundAccess } from '../services/permissions.js';
 import { UserError } from '../core/errors.js';
 import { card } from '../ui/embeds.js';
-import { TONE_LIMIT } from '../services/sound.js';
+import { TONE_LIMIT, describeSound } from '../services/sound.js';
 
 const command = (name, description) => new SlashCommandBuilder().setName(name).setDescription(description);
 const inChannel = ({ app, member, guildId }) => requireSameChannel(member, app.players.get(guildId));
@@ -152,4 +152,30 @@ const equalizer = {
   },
 };
 
-export default [volume, loop, filter, equalizer, stay, dj];
+const LOOP_NAMES = { off: 'Off', track: 'Current track', queue: 'Queue' };
+
+/** One private overview, so nobody has to try each command to see what's set. */
+const overview = {
+  data: command('settings', 'Show how the bot is set up in this server'),
+  private: () => true,
+  async run({ app, guildId }) {
+    const saved = app.settings.get(guildId);
+    const player = app.players.get(guildId);
+    const { sound } = saved;
+    const lines = [
+      `**24/7 mode** · ${saved.stayConnected ? 'On' : 'Off'}`,
+      `**DJ role** · ${saved.djRoleId ? `<@&${saved.djRoleId}>` : 'None'}`,
+      `**Volume** · ${player?.volume ?? saved.volume}%`,
+      `**Loop** · ${LOOP_NAMES[player?.repeatMode ?? saved.loop]}`,
+      `**Filters** · ${describeSound(sound).join(', ') || 'None'}`,
+      `**Equalizer** · bass ${signed(sound.bass)}, treble ${signed(sound.treble)}`,
+      `**Voice channel** · ${player ? `<#${player.voiceChannelId}>` : 'Not connected'}`,
+    ];
+    if (player?.queue.current) {
+      lines.push(`**Now** · ${player.paused ? 'Paused' : 'Playing'}, ${player.queue.tracks.length} waiting`);
+    }
+    return card('Server settings', lines.join('\n'));
+  },
+};
+
+export default [volume, loop, filter, equalizer, stay, dj, overview];

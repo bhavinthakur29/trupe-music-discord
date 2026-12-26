@@ -610,3 +610,20 @@ test('a song that fails just after resuming gets its retry', async () => {
   await player.node.trackEnd(player, player.queue.current, { type: 'TrackEndEvent', reason: 'loadFailed' });
   assert.deepEqual(second.names(), ['A']);
 });
+
+test('settings overview reflects what is set, with or without a player', async () => {
+  const { app, guild, channel, play } = setup();
+  const show = async () => {
+    const fake = interaction({ guild, channel, voice: null });
+    await handleCommand(app, commands.get('settings'), fake);
+    assert.equal(fake.log[0][1].flags, 64);
+    return fake.log[0][1].embeds[0].data.description;
+  };
+  assert.match(await show(), /Volume\*\* · 100%[\s\S]*Not connected/);
+  await play('A');
+  await app.players.setTone('g', { bass: -3 });
+  await app.players.setVolume('g', 70);
+  app.settings.set('g', { djRoleId: 'dj', stayConnected: true });
+  const text = await show();
+  for (const part of ['On', '<@&dj>', '70%', 'bass -3, treble 0', '<#v1>', 'Playing, 0 waiting']) assert.ok(text.includes(part), part);
+});
