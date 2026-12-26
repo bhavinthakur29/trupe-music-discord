@@ -209,7 +209,7 @@ test('listeners are protected and 24/7 needs a manager', async () => {
 });
 
 test('every command runs for someone in the channel', async () => {
-  const values = { play: ['query', 3, 'Z'], seek: ['time', 3, '10'], volume: ['level', 4, 50], loop: ['mode', 3, 'queue'], filter: ['preset', 3, 'Rock'], playnext: ['query', 3, 'N'], remove: ['position', 4, 1] };
+  const values = { play: ['query', 3, 'Z'], seek: ['time', 3, '10'], volume: ['level', 4, 50], loop: ['mode', 3, 'queue'], filter: ['preset', 3, 'Rock'], playnext: ['query', 3, 'N'], remove: ['position', 4, 1], jump: ['position', 4, 2] };
   for (const [name, command] of commands) {
     const { app, guild, channel, play } = setup();
     await play('A');
@@ -535,4 +535,78 @@ test('saved spotify names are still looked up when loaded', () =>
 
 test('slash command definitions are valid', () => {
   for (const command of commands.values()) command.data.toJSON();
+});
+
+const lastFilters = (sent) => sent.filter((o) => o.filters).at(-1).filters;
+
+test('filters, bass and treble survive a restart and combine', async () => {
+  const first = setup();
+  await first.play('A');
+  await first.app.players.filter('g', 'Rock');
+  await first.app.players.filter('g', 'Nightcore');
+  await first.app.players.setTone('g', { bass: -5 });
+  const both = lastFilters(first.sent);
+  assert.ok(both.timescale && both.equalizer.length === 15, 'one update carries everything');
+  assert.ok(Math.abs(both.equalizer[0].gain - 0.1) < 1e-9, 'Rock 0.3 with bass -5');
+
+  const second = setup({ db: first.db });
+  await second.app.players.join('g', second.channel('v1'), 't');
+  assert.deepEqual(lastFilters(second.sent), both);
+  assert.deepEqual(second.app.players.activeFilters('g'), ['Nightcore', 'Equalizer: Rock']);
+  await second.app.players.filter('g', 'off');
+  assert.equal(lastFilters(second.sent).timescale, undefined);
+  assert.equal(second.app.players.sound('g').bass, -5, 'filter reset leaves bass alone');
+  await second.app.players.setTone('g', { reset: true });
+  assert.equal(lastFilters(second.sent).equalizer, undefined);
+  second.app.players.clearIdle('g');
+});
+
+test('only DJs and managers change bass and treble', async () => {
+  const { app, guild, channel, play } = setup();
+  await play('A');
+  const set = async (extra) => {
+    const options = [{ name: 'bass', type: 4, value: -3 }];
+    await handleCommand(app, commands.get('equalizer'), interaction({ guild, channel, options, ...extra }));
+    return app.players.sound('g').bass;
+  };
+  assert.equal(await set({}), 0);
+  assert.equal(await set({ manage: true }), -3);
+});
+
+test('play now and jump cut in without losing songs', async () => {
+  const { app, guild, channel, play, end, names } = setup();
+  await play('A');
+  await play('B');
+  const added = await play('C');
+  app.players.get('g').queue.current.requester = { id: 'u' }; // the search stub doesn't set it
+  guild.channels.cache.get('v1').members.set('x', { user: { bot: false } });
+  const stranger = interaction({ guild, channel, userId: 'x', options: [{ name: 'position', type: 4, value: 1 }] });
+  await handleCommand(app, commands.get('jump'), stranger);
+  assert.match(JSON.stringify(stranger.log), /Others are listening/);
+
+  const button = Object.assign(interaction({ guild, channel }), { customId: `playnow:${added.undoId}`, isChatInputCommand: () => false });
+  await handleButton(app, button);
+  await end('stopped');
+  assert.deepEqual(names(), ['C', 'B']);
+
+  await play('D');
+  await app.players.jump('g', 2);
+  await end('stopped');
+  assert.deepEqual(names(), ['D', 'B']);
+});
+
+test('a song that fails just after resuming gets its retry', async () => {
+  const first = setup();
+  await first.play('A');
+  first.app.players.get('g').lastPosition = 90_000;
+  first.app.sessions.saveAll();
+  const second = setup({ db: first.db });
+  await second.app.sessions.restore();
+  const player = second.app.players.get('g');
+  const current = player.queue.current;
+  player.lastPosition = 90_000;
+  player.lastPositionChange = Date.now();
+  await player.node.trackError(player, current, { type: 'TrackExceptionEvent', exception: { message: 'boom' } });
+  await player.node.trackEnd(player, player.queue.current, { type: 'TrackEndEvent', reason: 'loadFailed' });
+  assert.deepEqual(second.names(), ['A']);
 });

@@ -35,9 +35,13 @@ export function bindLifecycle({ client, manager, settings, players, sessions, pa
   manager.on('trackError', (player, track, payload) => {
     const reason = String(payload?.exception?.message ?? payload?.message ?? 'Playback error').split('\n')[0];
     // Failed before it really started: try once more without bothering anyone.
-    const early = track && player.queue.current === track && player.position < 3000;
+    // A song resumed after a restart starts partway through, so judge it from there.
+    const resumedAt = player.getData('resumedAt');
+    const justStarted = player.position < 3000 || (resumedAt > 0 && Math.abs(player.position - resumedAt) < 5000);
+    const early = track && player.queue.current === track && justStarted;
     if (early && !retried.has(track)) {
       retried.add(track);
+      player.setData('resumedAt', null);
       log.info('Track', `Retrying "${track.info?.title}": ${reason}`);
       // The library moves to the next queued track next, so put this one there.
       player.queue.tracks.unshift(track);

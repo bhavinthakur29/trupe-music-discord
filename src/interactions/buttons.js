@@ -1,4 +1,4 @@
-import { djOnly, isDj, requireDj, requireSameChannel } from '../services/permissions.js';
+import { djOnly, isDj, requireCutIn, requireDj, requireSameChannel } from '../services/permissions.js';
 import { UserError } from '../core/errors.js';
 import { card, queueView, titleOf } from '../ui/embeds.js';
 import { PRIVATE, replyError } from './reply.js';
@@ -23,6 +23,7 @@ export async function handleButton(app, interaction) {
       return await interaction.update(queueView(app.players.get(guildId), Number(value)));
     }
     if (scope === 'undo') return await undo(app, interaction, value);
+    if (scope === 'playnow') return await playNow(app, interaction, value);
     if (scope !== 'music') return;
     if (value === 'queue') {
       return await interaction.reply({ ...queueView(app.players.get(guildId)), flags: PRIVATE });
@@ -30,7 +31,7 @@ export async function handleButton(app, interaction) {
     const action = ACTIONS[value];
     if (!action) return;
     if (value !== 'refresh') requireSameChannel(member, app.players.get(guildId));
-    if (value === 'stop' || value === 'previous') requireDj(app, member, guildId);
+    if (['stop', 'previous', 'filterReset'].includes(value)) requireDj(app, member, guildId);
     await interaction.deferUpdate();
     const result = await action(app.players, guildId, member);
     app.panel.adopt(guildId, interaction.message);
@@ -47,8 +48,8 @@ export async function handleButton(app, interaction) {
   }
 }
 
-/** The "Remove" button under "Added to queue": for whoever added it, or a DJ. */
-async function undo(app, interaction, id) {
+/** The buttons under "Added to queue" are for whoever added it, or a DJ. */
+function requireOwnAddition(app, interaction, id) {
   const { guildId, member } = interaction;
   requireSameChannel(member, app.players.get(guildId));
   const entry = app.players.addition(id);
@@ -56,9 +57,21 @@ async function undo(app, interaction, id) {
     if (app.settings.get(guildId).djRoleId) throw djOnly(app, guildId);
     throw new UserError('Only the person who added it can use this button.');
   }
+}
+
+async function undo(app, interaction, id) {
+  requireOwnAddition(app, interaction, id);
   await interaction.deferUpdate();
   const removed = await app.players.undo(id);
   const what = removed.length === 1 ? `**${titleOf(removed[0])}**` : `**${removed.length} tracks**`;
-  app.panel.refresh(guildId);
+  app.panel.refresh(interaction.guildId);
   await interaction.editReply({ ...card('Removed from queue', what), components: [] });
+}
+
+async function playNow(app, interaction, id) {
+  requireOwnAddition(app, interaction, id);
+  requireCutIn(app, interaction.member, interaction.guildId);
+  await interaction.deferUpdate();
+  const track = await app.players.playAddition(id);
+  await interaction.editReply({ ...card('Playing now', `**${titleOf(track)}**`), components: [] });
 }

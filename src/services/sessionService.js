@@ -70,6 +70,7 @@ export function createSessionService({ client, manager, settings, sessions, play
       if (!current) return player.play({ paused: false });
       const { isSeekable, isStream, duration } = current.info;
       const position = isSeekable && !isStream ? Math.max(0, Math.min(session.position, duration - 1000)) : 0;
+      player.setData('resumedAt', position);
       await player.play({ clientTrack: current, position, paused: session.paused });
       player.paused = session.paused;
     });

@@ -1,7 +1,8 @@
 import { SlashCommandBuilder } from 'discord.js';
-import { isManager, requireSameChannel } from '../services/permissions.js';
+import { isManager, requireDj, requireSameChannel, requireSoundAccess } from '../services/permissions.js';
 import { UserError } from '../core/errors.js';
 import { card } from '../ui/embeds.js';
+import { TONE_LIMIT } from '../services/sound.js';
 
 const command = (name, description) => new SlashCommandBuilder().setName(name).setDescription(description);
 const inChannel = ({ app, member, guildId }) => requireSameChannel(member, app.players.get(guildId));
@@ -67,7 +68,10 @@ const filter = {
   ),
   private: (interaction) => interaction.options.getString('preset') === 'status',
   defer: true,
-  check: inChannel,
+  check(ctx) {
+    inChannel(ctx);
+    if (ctx.interaction.options.getString('preset') !== 'status') requireDj(ctx.app, ctx.member, ctx.guildId);
+  },
   async run({ app, interaction, guildId }) {
     const preset = interaction.options.getString('preset', true);
     const active = preset === 'status' ? app.players.activeFilters(guildId) : await app.players.filter(guildId, preset);
@@ -116,4 +120,36 @@ const dj = {
   },
 };
 
-export default [volume, loop, filter, stay, dj];
+const tone = (name, description) => (o) =>
+  o.setName(name).setDescription(description).setMinValue(-TONE_LIMIT).setMaxValue(TONE_LIMIT);
+
+const changes = (interaction) => ({
+  bass: interaction.options.getInteger('bass'),
+  treble: interaction.options.getInteger('treble'),
+  reset: Boolean(interaction.options.getBoolean('reset')),
+});
+
+const isChange = ({ bass, treble, reset }) => bass != null || treble != null || reset;
+const signed = (value) => (value > 0 ? `+${value}` : String(value));
+
+const equalizer = {
+  data: command('equalizer', 'Show or set bass and treble for this server')
+    .addIntegerOption(tone('bass', '-5 (less) to 5 (more), 0 is normal'))
+    .addIntegerOption(tone('treble', '-5 (less) to 5 (more), 0 is normal'))
+    .addBooleanOption((o) => o.setName('reset').setDescription('Put both back to normal')),
+  private: (interaction) => !isChange(changes(interaction)),
+  defer: true,
+  check({ app, interaction, member, guildId }) {
+    if (!isChange(changes(interaction))) return;
+    requireSoundAccess(app, member, guildId);
+    const player = app.players.get(guildId);
+    if (player) requireSameChannel(member, player);
+  },
+  async run({ app, interaction, guildId }) {
+    const wanted = changes(interaction);
+    const sound = isChange(wanted) ? await app.players.setTone(guildId, wanted) : app.players.sound(guildId);
+    return card('Equalizer', `Bass **${signed(sound.bass)}** · Treble **${signed(sound.treble)}**`);
+  },
+};
+
+export default [volume, loop, filter, equalizer, stay, dj];

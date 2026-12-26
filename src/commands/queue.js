@@ -1,5 +1,5 @@
 import { SlashCommandBuilder } from 'discord.js';
-import { djOnly, mayTakeOver, requireDj, requireSameChannel } from '../services/permissions.js';
+import { djOnly, mayTakeOver, requireCutIn, requireDj, requireSameChannel } from '../services/permissions.js';
 import { card, titleOf } from '../ui/embeds.js';
 
 const command = (name, description) => new SlashCommandBuilder().setName(name).setDescription(description);
@@ -25,6 +25,17 @@ const edit = (data, run, check = inChannelAsDj) => ({
 });
 
 export default [
+  edit(
+    command('jump', 'Play a song from the queue right now').addIntegerOption(position('position', 'Number shown in /queue')),
+    async ({ app, interaction, guildId }) => {
+      const { next } = await app.players.jump(guildId, interaction.options.getInteger('position', true));
+      return card('Jumped', `Now playing **${titleOf(next)}**.`);
+    },
+    (ctx) => {
+      inChannel(ctx);
+      requireCutIn(ctx.app, ctx.member, ctx.guildId);
+    }
+  ),
   edit(command('shuffle', 'Shuffle the upcoming tracks'), async ({ app, guildId }) => {
     const count = await app.players.shuffle(guildId);
     return card('Shuffled', `Mixed up **${count}** tracks.`);

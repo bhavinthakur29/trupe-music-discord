@@ -31,6 +31,7 @@ const MIGRATIONS = [
      updated_at INTEGER NOT NULL,
      PRIMARY KEY (user_id, name_key)
    );`,
+  `ALTER TABLE guild_settings ADD COLUMN sound TEXT;`,
 ];
 
 export function openDatabase(path) {

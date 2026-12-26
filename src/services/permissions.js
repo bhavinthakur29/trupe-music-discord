@@ -53,3 +53,16 @@ export const djOnly = (app, guildId) => new UserError(`Only <@&${app.settings.ge
 export function requireDj(app, member, guildId) {
   if (!mayTakeOver(app, member, guildId)) throw djOnly(app, guildId);
 }
+
+/** Cutting off the current song without a vote: DJs, whoever asked for it, or a lone listener. */
+export function requireCutIn(app, member, guildId) {
+  const player = app.players.get(guildId);
+  if (isDj(app, member, guildId) || player?.queue.current?.requester?.id === member.id) return;
+  if (!player || listenersIn(member.guild, player.voiceChannelId) <= 1) return;
+  throw new UserError('Others are listening, so only whoever requested this song, a DJ or a server manager can do that.');
+}
+
+/** Stricter than requireDj: with no DJ role, only server managers may. */
+export function requireSoundAccess(app, member, guildId) {
+  if (!isDj(app, member, guildId)) throw new UserError('Only the DJ role or a server manager can change bass and treble.');
+}

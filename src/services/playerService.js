@@ -6,6 +6,7 @@ import { log } from '../core/logger.js';
 import { parseSpotify } from './spotifyService.js';
 import { listenersIn } from './presenceService.js';
 import { isManager } from './permissions.js';
+import { FLAT, TONE_LIMIT, applySound, describeSound, isFlat } from './sound.js';
 
 export const MAX_QUEUE = 500;
 export const LOOP_MODES = ['off', 'track', 'queue'];
@@ -87,6 +88,9 @@ export function createPlayerService({ client, manager, settings, config, spotify
       });
       await player.setRepeatMode(saved.loop);
       await player.connect();
+      if (!isFlat(saved.sound)) {
+        await applySound(player, saved.sound).catch((err) => log.warn('Filter', `Couldn't restore sound: ${err.message}`));
+      }
       if (!player.queue.current) armIdle(guildId);
     }
     if (channel.type === ChannelType.GuildStageVoice) unsuppress(guildId);
@@ -173,6 +177,17 @@ export function createPlayerService({ client, manager, settings, config, spotify
       await player.queue.utils.save();
       return result;
     });
+
+  /** Applies first, so a setting the music server rejects is never saved. */
+  async function saveSound(guildId, player, sound) {
+    if (player) {
+      await applySound(player, sound).catch((err) => {
+        log.warn('Filter', err.message);
+        throw new UserError("The music server couldn't apply that filter.");
+      });
+    }
+    settings.set(guildId, { sound });
+  }
 
   return {
     get,
@@ -414,45 +429,62 @@ export function createPlayerService({ client, manager, settings, config, spotify
       return this.setLoop(guildId, LOOP_MODES[(LOOP_MODES.indexOf(current) + 1) % LOOP_MODES.length]);
     },
 
-    filter: (guildId, preset) =>
+    filter: (guildId, choice) =>
       lock(guildId, async () => {
-        const filters = need(guildId).filterManager;
-        try {
-          if (preset === 'off') {
-            filters.equalizerBands = [];
-            await filters.resetFilters();
-          } else if (preset === 'Nightcore') {
-            await filters.toggleNightcore();
-          } else if (preset === 'Vaporwave') {
-            await filters.toggleVaporwave();
-          } else if (EQList[preset]) {
-            await filters.clearEQ();
-            await filters.setEQPreset(preset);
-          } else {
-            throw new UserError('Unknown filter.');
-          }
-        } catch (err) {
-          if (err instanceof UserError) throw err;
-          log.warn('Filter', err.message);
-          throw new UserError("The music server couldn't apply that filter.");
-        }
-        return describeFilters(filters);
+        const player = need(guildId);
+        const sound = { ...settings.get(guildId).sound };
+        if (choice === 'off') Object.assign(sound, { preset: null, effect: null });
+        else if (choice === 'Nightcore' || choice === 'Vaporwave') sound.effect = sound.effect === choice ? null : choice;
+        else if (EQList[choice]) sound.preset = choice;
+        else throw new UserError('Unknown filter.');
+        await saveSound(guildId, player, sound);
+        return describeSound(sound);
       }),
 
-    activeFilters: (guildId) => describeFilters(need(guildId).filterManager),
-  };
-}
+    activeFilters: (guildId) => {
+      need(guildId);
+      return describeSound(settings.get(guildId).sound);
+    },
 
-function describeFilters(filters) {
-  const active = [];
-  if (filters.filters.nightcore) active.push('Nightcore');
-  if (filters.filters.vaporwave) active.push('Vaporwave');
-  const bands = filters.equalizerBands.filter(Boolean);
-  if (bands.some((band) => band.gain !== 0)) {
-    const match = Object.entries(EQList).find(([, preset]) =>
-      preset.every((p) => bands.some((b) => b.band === p.band && b.gain === p.gain))
-    );
-    active.push(match ? `Equalizer: ${match[0]}` : 'Equalizer');
-  }
-  return active;
+    sound: (guildId) => settings.get(guildId).sound,
+
+    /** Bass and treble belong to the server, so they can be set before anything plays. */
+    setTone: (guildId, { bass, treble, reset = false }) =>
+      lock(guildId, async () => {
+        const sound = { ...settings.get(guildId).sound };
+        if (reset) Object.assign(sound, { bass: FLAT.bass, treble: FLAT.treble });
+        const clamp = (value) => Math.max(-TONE_LIMIT, Math.min(TONE_LIMIT, value));
+        if (bass != null) sound.bass = clamp(bass);
+        if (treble != null) sound.treble = clamp(treble);
+        await saveSound(guildId, get(guildId), sound);
+        return sound;
+      }),
+
+    /** Plays a queued song now. Songs that were ahead of it move to the end, so none are lost. */
+    jump: (guildId, position) =>
+      lock(guildId, async () => {
+        const player = needTrack(guildId);
+        const { tracks } = player.queue;
+        tracks.push(...tracks.splice(0, indexOf(player, position)));
+        return skipNow(player);
+      }),
+
+    /** Plays one recent addition straight away. */
+    playAddition: (id) => {
+      const entry = additions.get(id);
+      if (!entry) throw new UserError("That button has expired. Use `/jump` instead.");
+      return lock(entry.guildId, async () => {
+        const player = needTrack(entry.guildId);
+        const { tracks } = player.queue;
+        const mine = new Set(entry.tracks);
+        const chosen = tracks.filter((t) => mine.has(t));
+        if (!chosen.length) throw new UserError('That is already playing or gone from the queue.');
+        for (let i = tracks.length - 1; i >= 0; i--) if (mine.has(tracks[i])) tracks.splice(i, 1);
+        tracks.unshift(...chosen);
+        additions.delete(id);
+        await skipNow(player);
+        return chosen[0];
+      });
+    },
+  };
 }

@@ -19,10 +19,11 @@ export const card = (title, description) => ({ embeds: [embed(title, description
 export function addedCard({ track, added, playlist, position, waitMs, undoId }) {
   const what = playlist ? `**${added} tracks** from **${playlist}**` : `**${titleOf(track)}** \`${lengthOf(track)}\``;
   const wait = waitMs == null ? '' : ` · starts in about ${formatTime(waitMs)}`;
+  const now = new ButtonBuilder().setCustomId(`playnow:${undoId}`).setLabel('Play now').setStyle(ButtonStyle.Primary);
   const undo = new ButtonBuilder().setCustomId(`undo:${undoId}`).setLabel('Remove').setStyle(ButtonStyle.Secondary);
   return {
     embeds: [embed('Added to queue', what).setFooter({ text: `Position ${position}${wait}` })],
-    components: undoId ? [new ActionRowBuilder().addComponents(undo)] : [],
+    components: undoId ? [new ActionRowBuilder().addComponents(now, undo)] : [],
   };
 }
 

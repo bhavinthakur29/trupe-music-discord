@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { log } from '../core/logger.js';
+import { FLAT } from '../services/sound.js';
 
 const COLUMNS = {
   volume: 'volume',
@@ -9,6 +10,15 @@ const COLUMNS = {
   panelChannelId: 'panel_channel_id',
   panelMessageId: 'panel_message_id',
   djRoleId: 'dj_role_id',
+  sound: 'sound',
+};
+
+const parseSound = (text) => {
+  try {
+    return { ...FLAT, ...JSON.parse(text ?? '{}') };
+  } catch {
+    return { ...FLAT };
+  }
 };
 
 const toSettings = (row) => ({
@@ -20,6 +30,7 @@ const toSettings = (row) => ({
   panelChannelId: row.panel_channel_id,
   panelMessageId: row.panel_message_id,
   djRoleId: row.dj_role_id ?? null,
+  sound: parseSound(row.sound),
 });
 
 export function createSettingsRepository(db) {
@@ -37,7 +48,11 @@ export function createSettingsRepository(db) {
       if (!guildId || !keys.length) return;
       insert.run(guildId);
       const assignments = keys.map((key) => `${COLUMNS[key]} = ?`).join(', ');
-      const values = keys.map((key) => (typeof updates[key] === 'boolean' ? Number(updates[key]) : updates[key] ?? null));
+      const values = keys.map((key) => {
+        const value = updates[key] ?? null;
+        if (typeof value === 'boolean') return Number(value);
+        return value && typeof value === 'object' ? JSON.stringify(value) : value;
+      });
       db.prepare(`UPDATE guild_settings SET ${assignments} WHERE guild_id = ?`).run(...values, guildId);
     },
     listStayConnected: () => stayed.all().map(toSettings),
