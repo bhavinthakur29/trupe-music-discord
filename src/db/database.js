@@ -23,6 +23,14 @@ const MIGRATIONS = [
      refresh_token TEXT NOT NULL
    );`,
   `ALTER TABLE guild_settings ADD COLUMN dj_role_id TEXT;`,
+  `CREATE TABLE playlists (
+     user_id    TEXT NOT NULL,
+     name_key   TEXT NOT NULL,
+     name       TEXT NOT NULL,
+     tracks     TEXT NOT NULL,
+     updated_at INTEGER NOT NULL,
+     PRIMARY KEY (user_id, name_key)
+   );`,
 ];
 
 export function openDatabase(path) {

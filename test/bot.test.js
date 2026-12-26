@@ -216,7 +216,9 @@ test('every command runs for someone in the channel', async () => {
     await play('B');
     await play('C');
     const [option, type, value] = values[name] ?? [];
-    const options = name === 'move'
+    const options = name === 'playlist'
+      ? [{ name: 'save', type: 1, options: [{ name: 'name', type: 3, value: 'mix' }] }]
+      : name === 'move'
       ? [{ name: 'from', type: 4, value: 2 }, { name: 'to', type: 4, value: 1 }]
       : option ? [{ name: option, type, value }] : [];
     const fake = interaction({ guild, channel, manage: true, userId: 'owner', options });
@@ -491,4 +493,46 @@ test('search suggestions wait for typing to stop', async () => {
   await app.search.suggest('talwi', user);
   assert.equal(searches, 1);
   assert.deepEqual(await app.search.suggest('https://youtu.be/x', user), []);
+});
+
+test('playlists save, reload after a restart, and stay personal', async () => {
+  const first = setup();
+  await first.play('A');
+  await first.play('B');
+  assert.equal(first.app.playlists.save('g', 'u', '  Road  Trip ').count, 2);
+  assert.equal(first.app.playlists.save('g', 'u', 'road trip').replaced, true);
+  assert.equal(first.app.playlists.list('u').length, 1);
+
+  const second = setup({ db: first.db });
+  const { app, guild, channel } = second;
+  const run = async (sub, userId = 'u') => {
+    const options = [{ name: sub, type: 1, options: sub === 'list' ? [] : [{ name: 'name', type: 3, value: 'ROAD TRIP' }] }];
+    const fake = interaction({ guild, channel, userId, options });
+    await handleCommand(app, commands.get('playlist'), fake);
+    return JSON.stringify(fake.log);
+  };
+  assert.match(await run('play', 'other'), /no playlist with that name/);
+  await run('play');
+  assert.deepEqual(second.names(), ['A', 'B']);
+  assert.equal(app.players.get('g').queue.current.requester.id, 'u');
+  await run('play');
+  assert.deepEqual(second.names(), ['A', 'B', 'A', 'B']);
+  assert.equal(app.playlists.suggest('u', 'road')[0].value, 'road trip');
+  assert.match(await run('delete'), /Playlist deleted/);
+  assert.match(await run('list'), /None yet/);
+});
+
+test('saved spotify names are still looked up when loaded', () =>
+  withSpotify(async ({ app, bot }) => {
+    const channel = bot.channel('v1');
+    const requester = { id: 'owner', username: 'o' };
+    await app.players.play({ guildId: 'g', channel, textChannelId: 't', query: playlist, requester });
+    app.playlists.save('g', 'owner', 'spot');
+    const loaded = app.playlists.load('owner', 'spot', requester);
+    assert.equal(loaded.tracks.length, 3);
+    assert.equal(typeof loaded.tracks[2].resolve, 'function');
+  }));
+
+test('slash command definitions are valid', () => {
+  for (const command of commands.values()) command.data.toJSON();
 });

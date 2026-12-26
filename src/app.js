@@ -6,6 +6,8 @@ import { createManager } from './lavalink/createManager.js';
 import { createPlayerService } from './services/playerService.js';
 import { createSessionService } from './services/sessionService.js';
 import { createPanelService } from './services/panelService.js';
+import { createPlaylistRepository } from './repositories/playlistRepository.js';
+import { createPlaylistService } from './services/playlistService.js';
 import { createSearchService } from './services/searchService.js';
 import { createPresenceService } from './services/presenceService.js';
 import { bindLifecycle } from './services/lifecycle.js';
@@ -20,7 +22,8 @@ export function createApp({ client, config, db }) {
   const panel = createPanelService({ client, settings, players });
   const presence = createPresenceService({ client, settings, players, panel, config });
   const search = createSearchService({ manager });
-  const app = { client, config, settings, manager, players, sessions, panel, presence, search };
+  const playlists = createPlaylistService({ repository: createPlaylistRepository(db), manager, players });
+  const app = { client, config, settings, manager, players, sessions, panel, presence, search, playlists };
   bindLifecycle(app);
   return app;
 }

@@ -24,17 +24,30 @@ const skipReply = (userId, result) => {
   return card('Skipped', `<@${userId}> skipped **${titleOf(result.skipped)}**.\n${after}`);
 };
 
+/** Anything that adds music: be in a voice channel, and the bot's one if it's busy. */
+export function canAdd({ app, member, guildId }) {
+  const channel = requireVoice(member);
+  requireJoinable(channel);
+  const player = app.players.get(guildId);
+  if (player) requireSameChannel(member, player);
+}
+
+/** A new session shows the player; otherwise say what was queued. */
+export function addedReply(app, guildId, result) {
+  app.panel.refresh(guildId);
+  if (!result.startedNow) return addedCard(result);
+  return { ...app.panel.view(guildId), onSent: (message) => app.panel.adopt(guildId, message) };
+}
+
 const play = {
   data: command('play', 'Play a track by URL or search').addStringOption(queryOption),
   defer: true,
-  check({ app, interaction, member, user, guildId }) {
+  check(ctx) {
+    const { app, interaction, user } = ctx;
     if (parseSpotify(interaction.options.getString('query', true).trim()) && user.id !== app.config.ownerId) {
       throw new UserError('Spotify links are only available to the bot owner.');
     }
-    const channel = requireVoice(member);
-    requireJoinable(channel);
-    const player = app.players.get(guildId);
-    if (player) requireSameChannel(member, player);
+    canAdd(ctx);
   },
   async run({ app, interaction, member, guildId }, { next = false } = {}) {
     const query = interaction.options.getString('query', true).trim();
@@ -47,9 +60,7 @@ const play = {
       requester: interaction.user,
       next,
     });
-    app.panel.refresh(guildId);
-    if (!result.startedNow) return addedCard(result);
-    return { ...app.panel.view(guildId), onSent: (message) => app.panel.adopt(guildId, message) };
+    return addedReply(app, guildId, result);
   },
 };
 

@@ -185,11 +185,14 @@ export function createPlayerService({ client, manager, settings, config, spotify
 
     join: (guildId, channel, textChannelId) => lock(guildId, () => connect(guildId, channel, textChannelId)),
 
-    async play({ guildId, channel, textChannelId, query, requester, next = false }) {
+    async play({ guildId, channel, textChannelId, query, saved, requester, next = false }) {
       const player = await lock(guildId, () => connect(guildId, channel, textChannelId));
       // Search outside the lock so a slow lookup never delays skip or pause.
       clearIdle(guildId); // don't time out in the middle of a slow search
-      const response = await search(player, query, requester).catch((err) => {
+      const found = saved
+        ? Promise.resolve({ loadType: 'playlist', playlist: { name: saved.name }, tracks: saved.tracks })
+        : search(player, query, requester);
+      const response = await found.catch((err) => {
         if (!player.queue.current) armIdle(guildId);
         throw err;
       });
